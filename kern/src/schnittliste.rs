@@ -14,7 +14,8 @@ use uuid::Uuid;
 ///
 /// - 1: Videos, Clips, Ausgabe
 /// - 2: dazu Untertitel und Tonspur; der Ton der Ausgabe ist eine Wahl aus dreien
-pub const FORMAT: u32 = 2;
+/// - 3: Qualität als Zahl oder Zielgröße, dazu Bildrate und Mono
+pub const FORMAT: u32 = 3;
 
 /// Lautstärke eines Clips in Prozent des Originals
 pub const LAUT_WIE_ORIGINAL: u16 = 100;
@@ -71,15 +72,47 @@ pub enum Videoformat {
     Hevc,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Wonach sich richtet, wie genau die Bilder gespeichert werden. Zählt nur, wo neu gerechnet wird.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Qualitaet {
-    Hoch,
-    Mittel,
-    Klein,
+    /// Gleichbleibende Güte von 1 bis 100; wie groß die Datei wird, hängt vom Inhalt ab
+    Guete(f64),
+    /// So viele Bytes darf die Datei höchstens haben, Ton eingerechnet
+    Groesse(#[cfg_attr(feature = "vertrag", ts(type = "number"))] u64),
     /// Feste Datenrate in Kilobit je Sekunde
     Datenrate(u32),
+}
+
+impl Qualitaet {
+    /// Kaum vom Original zu unterscheiden
+    pub const HOCH: Qualitaet = Qualitaet::Guete(75.0);
+    pub const MITTEL: Qualitaet = Qualitaet::Guete(60.0);
+    pub const KLEIN: Qualitaet = Qualitaet::Guete(45.0);
+}
+
+/// Bis Format 2 gab es drei Stufen mit Namen.
+fn qualitaet<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Qualitaet, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Stufe {
+        Hoch,
+        Mittel,
+        Klein,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Angabe {
+        Alt(Stufe),
+        Neu(Qualitaet),
+    }
+    Ok(match Angabe::deserialize(d)? {
+        Angabe::Alt(Stufe::Hoch) => Qualitaet::HOCH,
+        Angabe::Alt(Stufe::Mittel) => Qualitaet::MITTEL,
+        Angabe::Alt(Stufe::Klein) => Qualitaet::KLEIN,
+        Angabe::Neu(wahl) => wahl,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,11 +168,16 @@ pub struct Ausgabe {
     pub behaelter: Behaelter,
     /// Bildhöhe in Punkten; die Breite folgt dem Seitenverhältnis. Ohne Angabe wie die Quelle.
     pub hoehe: Option<u32>,
+    /// So viele Bilder je Sekunde bleiben höchstens. Ohne Angabe alle; mehr als die Quelle hat, werden es nie.
+    pub bildrate: Option<f64>,
+    #[serde(deserialize_with = "qualitaet")]
     pub qualitaet: Qualitaet,
     #[serde(deserialize_with = "tonwahl")]
     pub ton: Tonwahl,
     /// Datenrate des Tons in Kilobit je Sekunde
     pub ton_datenrate: u32,
+    /// Alle Kanäle auf einen gemischt
+    pub mono: bool,
     pub untertitel: Untertitelwahl,
 }
 
@@ -149,10 +187,38 @@ impl Default for Ausgabe {
             video: Videoformat::WieQuelle,
             behaelter: Behaelter::Mp4,
             hoehe: None,
-            qualitaet: Qualitaet::Hoch,
+            bildrate: None,
+            qualitaet: Qualitaet::HOCH,
             ton: Tonwahl::Original,
             ton_datenrate: 192,
+            mono: false,
             untertitel: Untertitelwahl::Datei,
+        }
+    }
+}
+
+impl Ausgabe {
+    /// Bleibt das Bild, soweit es geht, unangetastet?
+    pub fn wie_quelle(&self) -> bool {
+        let frei = self.hoehe.is_none() && self.bildrate.is_none() && !matches!(self.qualitaet, Qualitaet::Groesse(_));
+        self.video == Videoformat::WieQuelle && frei
+    }
+
+    /// Dieselbe Ausgabe, aber so, dass möglichst viel aus dem Original kopiert wird
+    pub fn wie_original(&self) -> Ausgabe {
+        let untertitel = match self.untertitel {
+            Untertitelwahl::Bild => Untertitelwahl::Datei,
+            andere => andere,
+        };
+        Ausgabe { behaelter: self.behaelter, ton: self.ton, untertitel, ..Ausgabe::default() }
+    }
+
+    /// Kilobit je Sekunde, die der Ton braucht
+    pub fn tonrate(&self) -> u32 {
+        if self.ton == Tonwahl::Ohne {
+            0
+        } else {
+            self.ton_datenrate
         }
     }
 }
@@ -208,6 +274,27 @@ impl Projekt {
         projekt.clips.iter().try_for_each(|clip| projekt.pruefen(clip))?;
         projekt.tonspur.iter().try_for_each(Tonstueck::pruefen)?;
         Ok(projekt)
+    }
+
+    /// Dasselbe Projekt, aber nur der Teil des Films von `von` bis `bis`.
+    pub fn ausschnitt(&self, von: Zeit, bis: Zeit) -> Projekt {
+        let mut teil = self.clone();
+        let mut ab = Zeit::NULL;
+        teil.clips.retain_mut(|c| {
+            let (beginn, ende) = (ab, ab + c.dauer());
+            ab = ende;
+            c.bis = c.bis - (ende - bis).max(Zeit::NULL);
+            c.von = c.von + (von - beginn).max(Zeit::NULL);
+            c.bis > c.von
+        });
+        teil.tonspur.retain_mut(|t| {
+            let weg = (von - t.ab).max(Zeit::NULL);
+            t.von = t.von + weg;
+            t.einblenden = (t.einblenden - weg).max(Zeit::NULL);
+            t.ab = (t.ab - von).max(Zeit::NULL);
+            t.bis > t.von
+        });
+        teil
     }
 
     pub fn als_json(&self) -> Ergebnis<String> {
@@ -510,6 +597,34 @@ mod tests {
             let p = Projekt::aus_json(&text).unwrap();
             assert_eq!((p.format, p.ausgabe.ton, p.tonspur.len()), (FORMAT, neu, 0));
         }
+    }
+
+    #[test]
+    fn stufen_mit_namen_werden_zahlen() {
+        for (alt, neu) in [
+            (r#""hoch""#, Qualitaet::HOCH),
+            (r#""klein""#, Qualitaet::KLEIN),
+            (r#"{"datenrate": 900}"#, Qualitaet::Datenrate(900)),
+            (r#"{"groesse": 25000000}"#, Qualitaet::Groesse(25_000_000)),
+        ] {
+            let text = format!(r#"{{"format": 2, "quellen": [], "clips": [], "ausgabe": {{"qualitaet": {alt}}}}}"#);
+            let ausgabe = Projekt::aus_json(&text).unwrap().ausgabe;
+            assert_eq!((ausgabe.qualitaet, ausgabe.mono, ausgabe.bildrate), (neu, false, None));
+        }
+    }
+
+    #[test]
+    fn ausschnitt_nimmt_nur_was_dazwischen_liegt() {
+        let mut p = Projekt::default();
+        let q = p.quelle_aufnehmen("a.mp4");
+        p.anhaengen(q, sek(10), sek(14)).unwrap();
+        p.anhaengen(q, sek(30), sek(40)).unwrap();
+        p.ton_einfuegen(Tonstueck::neu("m.wav".into(), sek(20), sek(1))).unwrap();
+        let teil = p.ausschnitt(sek(3), sek(6));
+        let clips: Vec<_> = teil.clips.iter().map(|c| (c.von, c.bis)).collect();
+        assert_eq!(clips, [(sek(13), sek(14)), (sek(30), sek(32))]);
+        assert_eq!((teil.tonspur[0].ab, teil.tonspur[0].von), (sek(0), sek(2)));
+        assert_eq!(p.ausschnitt(sek(5), sek(99)).dauer(), sek(9));
     }
 
     #[test]

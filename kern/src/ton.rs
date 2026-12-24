@@ -44,6 +44,7 @@ pub(crate) fn rechnen(
     let Some(kanaele) = aus_videos.chain(aus_tonspur).map(|k| if k == 6 { 6 } else { k.min(2) }).max() else {
         return Ok(false);
     };
+    let kanaele = if ausgabe.mono { 1 } else { kanaele };
     let mut befehl = werkzeuge.ffmpeg();
     befehl.args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", &kanaele.to_string(), "-i", "pipe:0"]);
     match ausgabe.ton {
@@ -165,7 +166,12 @@ impl Leser {
         }
         let ende = beginn + dauer;
         // Von sich aus senkte ffmpeg Mono dabei um 3 dB; der Mac spielt es auf beiden Seiten in voller Stärke.
-        let verteilen = if (s.kanaele, kanaele) == (1, 2) { ",pan=stereo|c0=c0|c1=c0" } else { "" };
+        // Umgekehrt addierte es mehrere Kanäle, bis es übersteuert; die Obergrenze 1 macht daraus den Mittelwert.
+        let verteilen = match (s.kanaele, kanaele) {
+            (1, 2) => ",pan=stereo|c0=c0|c1=c0",
+            (2.., 1) => ":ochl=mono:rematrix_maxval=1",
+            _ => "",
+        };
         let filter = format!(
             "atrim=start={beginn:.6}:end={ende:.6},asetpts=PTS-{beginn:.6}/TB,aresample={RATE}:async=1:first_pts=0{verteilen}{filter}"
         );

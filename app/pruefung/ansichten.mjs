@@ -53,6 +53,10 @@ const SUCHE = `(() => {
     if (e.scrollWidth > e.clientWidth + 1 && s.overflow !== "auto" && s.display !== "inline") funde.push("zu breit: " + name(e));
     if (r.right > innerWidth + 1 || r.left < -1) funde.push("aus dem Fenster: " + name(e));
   }
+  for (const e of document.querySelectorAll(".blatt h2")) {
+    const r = e.getBoundingClientRect();
+    if (r.left < 76 && r.top < 38) funde.push("unter den Fensterknöpfen: " + name(e));
+  }
   for (const e of document.querySelectorAll(".seite .video .bild")) if (e.getBoundingClientRect().height < 10) funde.push("Videobild fehlt in der Seitenleiste");
   for (const reihe of document.querySelectorAll(".pult, .kopf, .tafelkopf")) {
     const k = [...reihe.querySelectorAll("button, .zahl, b")].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width);
@@ -71,11 +75,17 @@ const SEITEN = {
   clip: () => app.mitte(".clip:nth-child(2) .schild").then((p) => app.maus(p)),
   original: async () => { await seite("Schnitt"); await app.klick(".videoknopf"); },
   export: async () => { await app.klick('[data-tut="original_zu"]'); await app.menue("export"); },
+  exportstufe: () => exportart("Qualitätsstufe", 'document.querySelectorAll(".stufe").length > 3'),
+  exportziel: () => exportart("Zielgröße", '!!document.querySelector(".zielfeld")'),
   exporte: async () => { await app.klick('.blatt [title="Schließen (Esc)"]'); await seite("Exporte"); },
   einstellungen: () => seite("Einstellungen"),
   frueher: async () => { await app.waehle(alt); await app.menue("altprojekte"); await bis("frühere Projekte", () => app.js('!!document.querySelector(".ankreuzen")')); },
   hilfe: async () => { await app.klick('.blatt [title="Schließen (Esc)"]'); await seite("Hilfe"); },
 };
+async function exportart(name, da) {
+  await app.js(`[...document.querySelectorAll(".blatt button")].find((b) => b.innerText.trim() === "${name}").click(); 1`);
+  await bis(`${name} steht da`, () => app.js(`${da} && !document.querySelector(".blatt .fa-spinner")`), 20_000);
+}
 const einstellen = async (werte) => {
   await app.befehl("einstellungen_setzen", { werte: { thema: "dunkel", schrift: 0, schmal: false, exportordner: null, ...werte } });
   await bis("eingestellt", () => app.js(`document.documentElement.dataset.schrift === "${werte.schrift ?? 0}"`));

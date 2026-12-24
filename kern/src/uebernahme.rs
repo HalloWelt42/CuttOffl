@@ -257,9 +257,6 @@ fn ausgabe(v: &Vorgaben, codec: Option<&str>, hinweise: &mut Vec<String>) -> Aus
     if v.container == "mkv" {
         hinweise.push("Exportiert wird als MP4 statt als MKV.".into());
     }
-    if v.audio_mono {
-        hinweise.push("Der Ton bleibt mehrkanalig, auch wenn er bisher auf einen Kanal gemischt wurde.".into());
-    }
     let vorgabe = Ausgabe::default();
     Ausgabe {
         video,
@@ -267,9 +264,9 @@ fn ausgabe(v: &Vorgaben, codec: Option<&str>, hinweise: &mut Vec<String>) -> Aus
         behaelter: if v.container == "mov" { Behaelter::Mov } else { Behaelter::Mp4 },
         qualitaet: match (v.bitrate.as_deref().and_then(kilobit), v.crf) {
             (Some(rate), _) => Qualitaet::Datenrate(rate),
-            (None, Some(..=20)) => Qualitaet::Hoch,
-            (None, Some(26..)) => Qualitaet::Klein,
-            _ => Qualitaet::Mittel,
+            (None, Some(..=20)) => Qualitaet::HOCH,
+            (None, Some(26..)) => Qualitaet::KLEIN,
+            _ => Qualitaet::MITTEL,
         },
         ton: match (v.audio_mute, v.audio_normalize) {
             (true, _) => Tonwahl::Ohne,
@@ -277,6 +274,7 @@ fn ausgabe(v: &Vorgaben, codec: Option<&str>, hinweise: &mut Vec<String>) -> Aus
             _ => Tonwahl::Original,
         },
         ton_datenrate: kilobit(&v.audio_bitrate).unwrap_or(vorgabe.ton_datenrate),
+        mono: v.audio_mono,
         ..vorgabe
     }
 }
@@ -346,7 +344,7 @@ mod tests {
         assert_eq!((t.einblenden, t.ausblenden, t.anzeigename().as_str()), (sek(1.0), sek(2.0), "Lied.mp3"));
         let a = &p.ausgabe;
         assert!(p.videoton_aus && a.ton == Tonwahl::GleichLaut && a.video == Videoformat::WieQuelle);
-        assert_eq!((a.behaelter, a.qualitaet, a.ton_datenrate), (Behaelter::Mov, Qualitaet::Hoch, 160));
+        assert_eq!((a.behaelter, a.qualitaet, a.ton_datenrate), (Behaelter::Mov, Qualitaet::HOCH, 160));
         assert_eq!(hinweise, &["Ein Clip hatte keine gültigen Zeiten und fehlt.", "\"Lied.mp3\" ist nicht da."]);
 
         // Dieselbe Kennung beim zweiten Mal, und am alten Ordner hat sich nichts geändert.

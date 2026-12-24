@@ -3,6 +3,7 @@
 //! - `/bild/<Video>/<Mikrosekunden>/<Spielraum>`: das Bild zu dieser Zeit oder ein schneller lesbares höchstens so viele
 //!   Mikrosekunden davor, JPEG
 //! - `/pegel/<Video oder Stück der Tonspur>`: ein Byte je Fünfzigstelsekunde
+//! - `/probe/<Probe>/<vorher, nachher oder film>`: was der Export aus einer Stelle macht, JPEG oder MP4
 //! - `/titel/<Projekt>`: Titelbild eines Projekts, JPEG
 
 use crate::werkstatt::Werkstatt;
@@ -18,9 +19,14 @@ pub fn antworten(werkstatt: &Werkstatt, weg: &str) -> Response<Vec<u8>> {
         ["bild", video, zeit, spielraum] => bild(werkstatt, video, zeit, spielraum),
         ["pegel", id] => id.parse().ok().and_then(|id| werkstatt.pegel(id)?.ok()),
         ["titel", projekt] => projekt.parse().ok().and_then(|p| werkstatt.titelbild(p).ok()),
+        ["probe", id, was] => id.parse().ok().and_then(|id| werkstatt.probe_lesen(id, was)),
         _ => None,
     };
-    let art = if teile[0] == "pegel" { "application/octet-stream" } else { "image/jpeg" };
+    let art = match teile.as_slice() {
+        ["pegel", ..] => "application/octet-stream",
+        [.., "film"] => "video/mp4",
+        _ => "image/jpeg",
+    };
     let antwort = Response::builder().header("access-control-allow-origin", "*");
     let antwort = match ergebnis {
         Some(inhalt) => antwort.header("content-type", art).body(inhalt),

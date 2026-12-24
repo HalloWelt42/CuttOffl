@@ -7,6 +7,7 @@ use crate::offen::{Kopie, Offen, Videolage};
 use crate::schrift;
 use crate::untertitel::{daneben, Hoeren, ENDUNGEN};
 use crate::vertrag::{Anfang, Einstellungen, Exporte, Exporteintrag, Lage, Projekteintrag, Projektstand, Sprung};
+use crate::vorab::Vorab;
 use crate::vorschau::{Meldung, Vorschau};
 use crate::zwischenspeicher::Zwischenspeicher;
 use cuttoffl_kern::ansicht;
@@ -52,6 +53,7 @@ pub(crate) struct Innen {
     schlange: Mutex<Option<Warteschlange>>,
     /// Vorschaukopien entstehen nacheinander.
     kopieren: Mutex<()>,
+    pub vorab: Vorab,
     pub hoeren: Mutex<Vec<Hoeren>>,
     /// Auch erkannt wird nacheinander.
     pub einzeln_hoeren: Mutex<()>,
@@ -100,6 +102,7 @@ impl Werkstatt {
             exporte,
             schlange: Mutex::new(Some(schlange)),
             kopieren: Mutex::default(),
+            vorab: Vorab::default(),
             hoeren: Mutex::default(),
             einzeln_hoeren: Mutex::default(),
         }));
@@ -545,8 +548,9 @@ impl Werkstatt {
 
     // ---------- Export ----------
 
-    pub fn exportieren(&self, name: &str, ordner: Option<PathBuf>) -> Ergebnis<()> {
-        let (projekt, quellen) = self.mit_offenem(|offen| {
+    /// Was ein Export braucht: das Projekt, wie es jetzt ist, und seine gelesenen Videos.
+    pub(crate) fn exportgrundlage(&self) -> Ergebnis<(Projekt, Quellen)> {
+        self.mit_offenem(|offen| {
             let projekt = offen.verlauf.projekt().clone();
             let benutzt = |id: &Uuid| projekt.clips.iter().any(|c| c.quelle == *id);
             if offen.plan().is_none() {
@@ -555,7 +559,11 @@ impl Werkstatt {
             let quellen: Quellen =
                 offen.quellen.iter().filter(|(id, _)| benutzt(id)).map(|(id, q)| (*id, q.clone())).collect();
             Ok((projekt, quellen))
-        })?;
+        })
+    }
+
+    pub fn exportieren(&self, name: &str, ordner: Option<PathBuf>) -> Ergebnis<()> {
+        let (projekt, quellen) = self.exportgrundlage()?;
         let ordner = ordner.or_else(|| self.einstellungen().exportordner).unwrap_or_else(|| self.0.filme.clone());
         let endung = match projekt.ausgabe.behaelter {
             Behaelter::Mp4 => "mp4",
@@ -618,6 +626,7 @@ impl Werkstatt {
     /// Sichert alles und bricht Laufendes ab. Kehrt erst zurück, wenn kein FFmpeg mehr läuft.
     pub fn enden(&self) {
         self.erkennungen_abbrechen(None);
+        self.0.vorab.enden();
         self.schliessen();
         let schlange = sperren(&self.0.schlange).take();
         drop(schlange);

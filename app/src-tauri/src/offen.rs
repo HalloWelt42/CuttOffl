@@ -2,14 +2,15 @@
 //! kein Fenster: Es ist nur Rechnen, das Drumherum steht in werkstatt.rs.
 
 use crate::vertrag::{
-    Clipstand, Filmzeilenstand, Lage, Planstand, Projektstand, Sprung, Tondateistand, Tonstand, Untertitelstand, Video,
-    Videostand,
+    Clipstand, Filmzeilenstand, Lage, Planstand, Projektstand, Sprung, Stufenstand, Tondateistand, Tonstand,
+    Untertitelstand, Video, Videostand,
 };
 use crate::vorschau::{Bruch, Folge, Klang, Teil};
 use cuttoffl_kern::plan::{abschnitt, planen, Plan, Quellen};
 use cuttoffl_kern::quelle::Quelldatei;
-use cuttoffl_kern::schnittliste::{Clip, Quelle, Tonwahl, LAUT_WIE_ORIGINAL};
+use cuttoffl_kern::schnittliste::{Clip, Quelle, LAUT_WIE_ORIGINAL};
 use cuttoffl_kern::steuerung::Steuerung;
+use cuttoffl_kern::stufen::Angebot;
 use cuttoffl_kern::tonspur::{Tondatei, Tonstueck};
 use cuttoffl_kern::untertitel::im_film;
 use cuttoffl_kern::verlauf::Verlauf;
@@ -419,14 +420,24 @@ impl Offen {
     fn planstand(&self, plan: Plan) -> Planstand {
         let projekt = self.verlauf.projekt();
         let ausgabe = &projekt.ausgabe;
-        let hoehe = projekt.clips.first().and_then(|c| self.quellen.get(&c.quelle)).map_or(0, |q| q.bild.angezeigt().1);
+        let original = ausgabe.wie_original();
+        let angebot = Angebot::fuer(&self.quellen[&projekt.clips[0].quelle]);
+        let stufen = angebot.stufen.iter().map(|s| Stufenstand {
+            name: s.name,
+            aufloesung: s.aufloesung,
+            bildrate: s.bildrate,
+            ausgabe: s.anwenden(ausgabe),
+        });
         Planstand {
             kopiert: plan.kopierte_bilder() as f64 / plan.bilder().max(1) as f64,
-            groesse: plan
-                .groesse_beim_kopieren(&self.quellen, (ausgabe.ton != Tonwahl::Ohne).then_some(ausgabe.ton_datenrate)),
+            originalgroesse: plan.groesse_im_original(&self.quellen, original.tonrate()),
             grund: plan.grund,
             hinweise: plan.hinweise,
-            hoehe,
+            codec: plan.codec,
+            original,
+            stufen: stufen.collect(),
+            aufloesungen: angebot.aufloesungen,
+            bildraten: angebot.bildraten,
         }
     }
 

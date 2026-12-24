@@ -8,6 +8,7 @@
     ["Musik", "Zieh eine Musikdatei ins Fenster. Sie beginnt am Abspielkopf und lässt sich verschieben, kürzen und blenden. Der Lautsprecher links neben den Clips schaltet deren eigenen Ton aus."],
     ["Untertitel", "Liegt neben dem Video eine SRT-Datei mit demselben Namen, kommt sie von selbst mit. Du kannst auch eine ins Fenster ziehen oder die Zeilen rechts selbst schreiben."],
     ["Exportieren", "Mit \"Wie Original\" wird das meiste nur kopiert. Das geht schnell und kostet keine Qualität. Neu gerechnet werden nur die schraffierten Stellen an den Schnitten."],
+    ["Verkleinern", "Nimm im Export eine Qualitätsstufe oder gib eine Zielgröße in Megabyte ein. Farbige Größen sind geschätzt. Mit \"Vorschau rechnen\" wird die Größe genauer, und im Bild vergleichst du Original und Ergebnis."],
   ] as const;
   const TASTEN = [
     ["Abspielen & Pause", "Leertaste"],

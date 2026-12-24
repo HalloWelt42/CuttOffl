@@ -5,6 +5,7 @@
 //! - [`werkstatt`]: das offene Projekt, Hintergrundarbeit und Export
 //! - [`tonspur`], [`untertitel`], [`altprojekte`]: weitere Teile der Werkstatt
 //! - [`leitstelle`]: die Spracherkennung im eigenen Netz
+//! - [`vorab`]: schätzt den Export und rechnet eine Probe zum Vergleichen
 //! - [`schrift`]: malt Untertitel für den Export
 //! - [`offen`]: das Rechnen am offenen Projekt, ohne Fäden und Fenster
 //! - [`vorschau`]: der System-Player
@@ -24,6 +25,7 @@ mod schrift;
 mod tonspur;
 mod untertitel;
 mod vertrag;
+mod vorab;
 mod vorschau;
 mod werkstatt;
 mod zwischenspeicher;
@@ -100,6 +102,11 @@ fn main() {
             befehle::original,
             befehle::rahmen,
             befehle::exportieren,
+            befehle::export_ueberschlagen,
+            befehle::export_empfehlen,
+            befehle::export_probe,
+            befehle::export_probe_abbrechen,
+            befehle::export_vorab_ende,
             befehle::export_abbrechen,
             befehle::export_vergessen,
             befehle::im_finder,

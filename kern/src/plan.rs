@@ -1,6 +1,7 @@
 //! Rechnet aus Schnittliste und Quellen aus, was beim Rendern geschieht. Hier läuft kein Programm; der Plan lässt sich
 //! deshalb auch vorab zeigen: was kopiert wird, was neu gerechnet wird und warum.
 
+use crate::auswahl::auswaehlen;
 use crate::einbrennen::an_texten_teilen;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::quelle::{Bildformat, Quelldatei, STANDBILD};
@@ -34,6 +35,20 @@ pub struct Stueck {
     pub quelle: Uuid,
     pub bilder: Range<usize>,
     pub art: Art,
+    /// Welche davon bei kleinerer Bildrate bleiben; ohne Angabe alle
+    pub auswahl: Option<Vec<usize>>,
+}
+
+impl Stueck {
+    /// Wie viele Bilder das fertige Stück hat
+    pub fn anzahl(&self) -> usize {
+        self.auswahl.as_ref().map_or(self.bilder.len(), Vec::len)
+    }
+
+    /// Nummern der Bilder im fertigen Stück
+    pub(crate) fn nummer(&self, platz: usize) -> usize {
+        self.auswahl.as_ref().map_or(self.bilder.start + platz, |a| a[platz])
+    }
 }
 
 /// Ein zusammenhängender Teil einer Quelle. `von` und `bis` in Ticks der Quelle; nur bei Standbildern weichen sie vom
@@ -56,7 +71,9 @@ pub struct Tonteil {
     pub lautstaerke: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Codec {
     H264,
     Hevc,
@@ -73,7 +90,7 @@ impl Codec {
 }
 
 /// Wie fein und wie weit Helligkeit gespeichert wird
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Farbtiefe {
     AchtBit,
     /// Wie bei vielen Bildschirmaufnahmen: 8 Bit, die den ganzen Zahlenbereich nutzen
@@ -144,23 +161,26 @@ impl Plan {
     }
 
     /// Ungefähre Größe des Films in Bytes, wenn kopiert wird. Neu gerechnete Bilder geraten etwa so groß wie das
-    /// Original; wird alles neu gerechnet, hängt die Größe am Inhalt und lässt sich nicht vorhersagen.
-    pub fn groesse_beim_kopieren(&self, quellen: &Quellen, ton_datenrate: Option<u32>) -> Option<u64> {
-        if !matches!(self.ziel, Ziel::WieQuelle(_)) {
-            return None;
-        }
+    /// Original; wird alles neu gerechnet, hängt die Größe am Inhalt, dann schätzt [`crate::probe`].
+    pub fn groesse_beim_kopieren(&self, quellen: &Quellen, ton_datenrate: u32) -> Option<u64> {
+        matches!(self.ziel, Ziel::WieQuelle(_)).then(|| self.groesse_im_original(quellen, ton_datenrate))
+    }
+
+    /// Wie viel dieselben Bilder im Original belegen, in Bytes und mit Ton
+    pub fn groesse_im_original(&self, quellen: &Quellen, ton_datenrate: u32) -> u64 {
         let bild: u64 = self
             .stuecke
             .iter()
             .flat_map(|s| &quellen[&s.quelle].verzeichnis.pakete[s.bilder.clone()])
             .map(|p| p.groesse as u64)
             .sum();
-        let sekunden: f64 = self
-            .abschnitte
-            .iter()
-            .map(|a| quellen[&a.quelle].verzeichnis.zeitbasis.zeit(a.bis - a.von).sekunden())
-            .sum();
-        Some(bild + (sekunden * ton_datenrate.unwrap_or(0) as f64 * 125.0) as u64)
+        bild + (self.sekunden(quellen) * ton_datenrate as f64 * 125.0) as u64
+    }
+
+    /// Länge des Films
+    pub fn sekunden(&self, quellen: &Quellen) -> f64 {
+        let dauer = |a: &Abschnitt| quellen[&a.quelle].verzeichnis.zeitbasis.zeit(a.bis - a.von).sekunden();
+        self.abschnitte.iter().map(dauer).sum()
     }
 }
 
@@ -196,7 +216,7 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
     }
     let benutzt = benutzte(&abschnitte, quellen)?;
     let erstes = &benutzt[0].bild;
-    let wie_quelle = projekt.ausgabe.video == Videoformat::WieQuelle && projekt.ausgabe.hoehe.is_none();
+    let wie_quelle = projekt.ausgabe.wie_quelle();
     let texte = if projekt.ausgabe.untertitel == Untertitelwahl::Bild {
         let zeilen = untertitel::im_film(&projekt.clips, &projekt.untertitel);
         untertitel::anzeige(zeilen.iter().map(|z| &z.zeile))
@@ -244,7 +264,12 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
         }
         abschnitte = geteilt;
     }
-    let stuecke = abschnitte.iter().flat_map(|a| zerlegen(a, &quellen[&a.quelle], kopieren)).collect();
+    let mut stuecke: Vec<Stueck> = abschnitte.iter().flat_map(|a| zerlegen(a, &quellen[&a.quelle], kopieren)).collect();
+    if let Some(rate) = projekt.ausgabe.bildrate {
+        for s in &mut stuecke {
+            s.auswahl = auswaehlen(&quellen[&s.quelle].verzeichnis, &s.bilder, rate);
+        }
+    }
     let ziel = if kopieren { Ziel::WieQuelle(erstes.clone()) } else { zielgroesse(erstes, &projekt.ausgabe) };
     Ok(Plan {
         takt: takt(&benutzt),
@@ -322,7 +347,7 @@ fn warum_neu_rechnen(quellen: &[&Quelldatei]) -> Option<String> {
 fn zerlegen(abschnitt: &Abschnitt, quelle: &Quelldatei, kopieren: bool) -> Vec<Stueck> {
     let Range { start, end } = abschnitt.bilder;
     let stellen = quelle.verzeichnis.schnittstellen();
-    let stueck = |bilder: Range<usize>, art| Stueck { quelle: abschnitt.quelle, bilder, art };
+    let stueck = |bilder: Range<usize>, art| Stueck { quelle: abschnitt.quelle, bilder, art, auswahl: None };
     let mitte = kopieren
         .then(|| {
             let erste = *stellen.get(stellen.partition_point(|s| *s < start))?;
@@ -415,6 +440,16 @@ mod tests {
     use Art::{Kopieren, Rechnen};
 
     #[test]
+    fn kleinere_bildrate_rechnet_alles_und_laesst_bilder_weg() {
+        let (mut p, q) = projekt(&[(30, 170)], datei(500, format()));
+        p.ausgabe.bildrate = Some(12.5);
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!(teile(&plan), [(30..170, Rechnen)]);
+        assert_eq!((plan.stuecke[0].anzahl(), plan.stuecke[0].nummer(3)), (70, 36));
+        assert!(matches!(plan.ziel, Ziel::Neu { hoehe: 1080, .. }));
+    }
+
+    #[test]
     fn mitte_kopieren_raender_rechnen() {
         let (p, q) = projekt(&[(30, 170)], datei(500, format()));
         let plan = planen(&p, &q).unwrap();
@@ -462,9 +497,9 @@ mod tests {
     #[test]
     fn groesse_nur_beim_kopieren() {
         let (mut p, q) = projekt(&[(50, 100)], datei(500, format()));
-        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, Some(8)), Some(50 + 2000));
+        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, 8), Some(50 + 2000));
         p.ausgabe.video = Videoformat::Hevc;
-        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, Some(8)), None);
+        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, 8), None);
     }
 
     #[test]

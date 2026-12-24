@@ -1,7 +1,8 @@
 <script lang="ts" generics="T extends string | number | boolean | null">
   // Eine Wahl aus wenigen Möglichkeiten.
   interface Werte {
-    wahl: T;
+    /** Ohne Angabe ist nichts gewählt */
+    wahl: T | undefined;
     werte: { wert: T; text: string; icon?: string; gesperrt?: boolean }[];
     waehlen: (wert: T) => unknown;
     titel?: string;

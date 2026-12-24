@@ -225,5 +225,28 @@ img.bild { display: block; width: 100%; height: 100%; object-fit: cover; }
 .videoknopf { display: contents; border: 0; text-align: left; cursor: pointer; } .video .bild { display: block; overflow: hidden; } .video .angaben { display: block; text-align: left; } .video .angaben > .leise { display: block; }
 .schmal .video > :not(.videoknopf), .schmal .videoknopf > :not(.bild) { display: none; }
 .pult .von { min-width: 4.9rem; margin-right: 0.6rem; } .prozentwert { width: 3.1rem; text-align: right; flex: none; }
-.titelbild { overflow: hidden; } .hinweistext { font-size: var(--tv-gr-marke); font-weight: 400; }
+.hinweistext { font-size: var(--tv-gr-marke); font-weight: 400; }
+/* Exportfenster */
+.blatt.weit { width: min(76rem, 97%); max-height: 97%; } .blatt.weit .zweiteilig { grid-template-columns: minmax(0, 1fr) 27rem; gap: 1.4rem; }
+.blatt.weit :is(.optionen, .ergebnis) { gap: 0.6rem; } .blatt.weit .schiene { width: 100%; } .blatt.weit .schiene button { padding: 0 0.3rem; min-width: 0; }
+.blatt.weit .ergebnis .option { grid-template-columns: 5rem minmax(0, 1fr); }
+.flaeche { height: 14.4rem; padding: 4px; } .flaeche.mitte { display: grid; align-content: center; justify-items: center; gap: 0.7rem; padding: 0 1rem; text-align: center; } .flaeche .schiene { background: none; box-shadow: none; }
+.stufen { display: grid; grid-auto-rows: 1fr; }
+.stufe { display: grid; grid-template-columns: minmax(0, 1fr) 4rem 4.4rem 6rem 6rem; align-items: center; gap: 0.5rem; padding: 0 0.8rem; border: 0; border-radius: var(--tv-ecke); background: transparent; color: var(--tv-text-2); text-align: left; cursor: pointer; }
+.stufe b { color: var(--tv-text); font-weight: 600; } .stufe:hover, .stufe:focus-visible { background: var(--lk-nav-hover); outline: 0; }
+.stufe .rechtsbuendig { text-align: right; font-weight: 600; color: var(--tv-text); }
+.stufe[aria-pressed="true"] { background-color: var(--lk-wahl); background-image: var(--lk-wahl-bild); box-shadow: var(--lk-kappe-schatten); color: var(--lk-wahl-schrift); }
+.zielfeld { width: 7rem; text-align: right; font-size: var(--tv-gr-titel); font-weight: 600; }
+/* Geschätzt heißt überall leicht in der Akzentfarbe; Gerechnetes steht in der normalen. */
+.geschaetzt, .stufe .geschaetzt { color: var(--tv-akzent-hell); }
+.vergleich > .taste { position: absolute; left: 50%; bottom: 0.6rem; transform: translateX(-50%); cursor: pointer; white-space: nowrap; }
+.vergleich { overflow: hidden; cursor: ew-resize; touch-action: none; } .lage { position: absolute; inset: 0; background-repeat: no-repeat; background-position: 50% 50%; } .lage.neu { clip-path: inset(0 0 0 var(--trenner)); }
+.trenner { position: absolute; top: 0; bottom: 0; left: var(--trenner); width: 2px; margin-left: -1px; background: #f2f5f8; } .trenner::after { content: ""; position: absolute; top: 50%; left: 50%; width: 0.7rem; height: 2rem; margin: -1rem 0 0 -0.35rem; border-radius: 3px; background-color: var(--lk-kappe-hell); background-image: var(--lk-kappe-bild); box-shadow: var(--lk-kappe-schatten); }
+.fahne { position: absolute; left: 0.4rem; top: 0.4rem; padding: 0 0.4rem; border-radius: var(--tv-ecke-klein); background: rgba(6, 8, 11, 0.78); color: #f2f5f8; font-size: var(--tv-gr-marke); font-weight: 600; } .fahne.rechts { left: auto; right: 0.4rem; }
+.gut { color: var(--tv-erfolg); } .schlecht { color: var(--tv-gefahr); } .schieber:disabled { opacity: 0.5; }
+@container (max-width: 60rem) { .blatt.weit .zweiteilig { grid-template-columns: minmax(0, 1fr) 21rem; gap: 1rem; } .blatt.weit .optionen .option { grid-template-columns: 4.8rem minmax(0, 1fr); } .stufe { grid-template-columns: minmax(0, 1fr) 3.2rem 3.4rem 5rem 5.2rem; gap: 0.3rem; padding: 0 0.5rem; } }
+/* In niedrigen Fenstern reicht das Blatt bis unter die drei Knöpfe des Mac; die Überschrift weicht ihnen aus. */
+@media (max-height: 900px) { .blatt.weit .tafelkopf { padding-left: max(1rem, 84px - (100vw - min(76rem, 97vw)) / 2); } }
+.blatt.weit .zweiteilig > * { min-width: 0; } .blatt.weit .option > * { min-width: 0; }
+.lage:is(video) { width: 100%; height: 100%; object-fit: contain; background: #000; } .lage.weg { visibility: hidden; } .vergleich:focus-visible .trenner::after { background-color: var(--tv-akzent); }
 [hidden] { display: none !important; }

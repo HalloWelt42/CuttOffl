@@ -6,7 +6,7 @@
 
 Video schneiden - lokal, ohne Cloud, ohne Konto.
 
-CuttOffl ist eine Mac-App. Videos ins Fenster ziehen, teilen, kürzen, umstellen, exportieren. Die App schneidet auf das Bild genau, kopiert so viel wie möglich unverändert aus dem Original und rechnet nur die Ränder neu.
+CuttOffl ist eine Mac-App. Videos ins Fenster ziehen, teilen, kürzen, umstellen, exportieren. Die App schneidet auf das Bild genau, kopiert so viel wie möglich unverändert aus dem Original und rechnet nur die Ränder neu. Zum Verkleinern gibt es sieben Qualitätsstufen und eine Zielgröße in Megabyte, mit erwarteter Größe und Vergleichsbild vor dem Export.
 Dazu kommen Musik mit Blenden und Untertitel, als Datei oder fest im Bild. Projekte der früheren Fassung lassen sich
 übernehmen. Die Originale bleiben, wo sie sind. Entscheidungen, Aufbau und Etappen stehen in [`docs/PLAN.md`](docs/PLAN.md).
 

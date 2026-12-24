@@ -3,11 +3,12 @@
 use crate::mac;
 use crate::untertitel::ENDUNGEN;
 use crate::vertrag::{
-    Altprojektstand, Anfang, Einstellungen, Erkennungsdienst, Projekteintrag, Rahmen, Sprung, Tonwerte,
+    Altprojektstand, Anfang, Einstellungen, Erkennungsdienst, Probe, Projekteintrag, Rahmen, Sprung, Tonwerte,
 };
 use crate::vorschau::Vorschau;
 use crate::werkstatt::{Werkstatt, MUSIK};
 use cuttoffl_kern::fehler::{Ergebnis, Fehler};
+use cuttoffl_kern::probe::Schaetzung;
 use cuttoffl_kern::schnittliste::Ausgabe;
 use cuttoffl_kern::zeit::Zeit;
 use std::path::PathBuf;
@@ -370,6 +371,39 @@ pub fn rahmen(rahmen: Rahmen) {
 #[tauri::command(async)]
 pub fn exportieren(w: W, name: String, ordner: Option<PathBuf>) -> Antwort<()> {
     klartext(w.exportieren(&name, ordner))
+}
+
+/// Nichts, wenn inzwischen eine neuere Anfrage kam
+fn neueste<T>(ergebnis: Ergebnis<T>) -> Antwort<Option<T>> {
+    match ergebnis {
+        Err(Fehler::Abgebrochen) => Ok(None),
+        andere => klartext(andere).map(Some),
+    }
+}
+
+#[tauri::command(async)]
+pub fn export_ueberschlagen(w: W, ausgaben: Vec<Ausgabe>) -> Antwort<Option<Vec<Schaetzung>>> {
+    neueste(w.export_ueberschlagen(ausgaben))
+}
+
+#[tauri::command(async)]
+pub fn export_empfehlen(w: W, groesse: u64) -> Antwort<Option<Ausgabe>> {
+    neueste(w.export_empfehlen(groesse))
+}
+
+#[tauri::command(async)]
+pub fn export_probe(w: W, stelle: i64) -> Antwort<Option<Probe>> {
+    neueste(w.export_probe(Zeit(stelle)))
+}
+
+#[tauri::command(async)]
+pub fn export_probe_abbrechen(w: W) {
+    w.export_probe_abbrechen();
+}
+
+#[tauri::command(async)]
+pub fn export_vorab_ende(w: W) {
+    w.export_vorab_ende();
 }
 
 #[tauri::command(async)]

@@ -15,6 +15,7 @@
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
         "img-src": "'self' data: cuttoffl:",
+        "media-src": "blob:",
         "connect-src": "ipc: http://ipc.localhost cuttoffl:",
         "base-uri": "'none'",
         "form-action": "'none'",

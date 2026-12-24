@@ -256,6 +256,23 @@ fn wechselnde_bildrate_behaelt_jede_zeit() {
     assert_eq!(hilfe::eintrag(&ziel, "a:0", "stream=codec_name"), "", "ohne Ton in der Quelle entsteht keine Tonspur");
 }
 
+/// Weniger Bilder je Sekunde: genau die erwarteten bleiben, jedes zu seiner Zeit, und der Ton bleibt wie er war.
+#[test]
+fn kleinere_bildrate_laesst_gleichmaessig_bilder_weg() {
+    let ordner = hilfe::ordner("bildrate");
+    let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
+    let mut versuch = Versuch::neu().clip(&quelle, 21..120).clip(&quelle, 200..263);
+    versuch.projekt.ausgabe.bildrate = Some(12.5);
+    versuch.projekt.ausgabe.hoehe = Some(200);
+    let knacke: Vec<f64> = versuch.soll.iter().filter(|(n, _)| n % KNACK_ALLE == 0).map(|(_, t)| *t).collect();
+    versuch.soll.retain(|(n, _)| if *n < 200 { (n - 21) % 2 == 0 } else { n % 2 == 0 });
+    let ziel = ordner.join("fertig.mp4");
+    versuch.rendern(&ziel);
+    let (gehoert, _) = hilfe::knacke(&ziel);
+    assert_eq!(gehoert.len(), knacke.len());
+    assert!(knacke.iter().zip(&gehoert).all(|(s, i)| (s - i).abs() < 0.002), "{knacke:?} {gehoert:?}");
+}
+
 #[test]
 fn hochformat_bleibt_gedreht() {
     let ordner = hilfe::ordner("hochformat");

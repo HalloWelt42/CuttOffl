@@ -9,8 +9,16 @@ export type Ausgabe = { video: Videoformat, behaelter: Behaelter,
 /**
  * Bildhöhe in Punkten; die Breite folgt dem Seitenverhältnis. Ohne Angabe wie die Quelle.
  */
-hoehe: number | null, qualitaet: Qualitaet, ton: Tonwahl, 
+hoehe: number | null, 
+/**
+ * So viele Bilder je Sekunde bleiben höchstens. Ohne Angabe alle; mehr als die Quelle hat, werden es nie.
+ */
+bildrate: number | null, qualitaet: Qualitaet, ton: Tonwahl, 
 /**
  * Datenrate des Tons in Kilobit je Sekunde
  */
-ton_datenrate: number, untertitel: Untertitelwahl, };
+ton_datenrate: number, 
+/**
+ * Alle Kanäle auf einen gemischt
+ */
+mono: boolean, untertitel: Untertitelwahl, };

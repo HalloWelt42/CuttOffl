@@ -10,4 +10,4 @@ mod lesen;
 mod schreiben;
 
 pub(crate) use lesen::{lesen, Spur};
-pub(crate) use schreiben::{schreiben, Bildspur, Bildstueck, Film, Tonspur};
+pub(crate) use schreiben::{groesse, schreiben, Bildspur, Bildstueck, Film, Tonspur};

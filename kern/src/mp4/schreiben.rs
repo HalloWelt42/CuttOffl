@@ -75,14 +75,25 @@ impl Film {
     }
 }
 
-/// Schreibt den Film. `fertig` erfährt den Anteil der geschriebenen Daten.
-pub(crate) fn schreiben(film: &Film, ziel: &Path, steuerung: &Steuerung, fertig: impl Fn(f64)) -> Ergebnis<()> {
+/// Wie viele Bytes die Datei des Films haben wird, genau.
+pub(crate) fn groesse(film: &Film) -> u64 {
     let bloecke = bloecke(film);
+    let daten: u64 = bloecke.iter().map(|b| film.groesse(b)).sum();
+    (vorspann(film).len() + verzeichnis(film, &bloecke, 0).len() + 16) as u64 + daten
+}
+
+fn vorspann(film: &Film) -> Vec<u8> {
     let marke: &[u8] = match film.behaelter {
         Behaelter::Mp4 => b"isom\0\0\x02\0isomiso2mp41",
         Behaelter::Mov => b"qt  \0\0\x02\0qt  ",
     };
-    let kopf = kasten(b"ftyp", &[marke]);
+    kasten(b"ftyp", &[marke])
+}
+
+/// Schreibt den Film. `fertig` erfährt den Anteil der geschriebenen Daten.
+pub(crate) fn schreiben(film: &Film, ziel: &Path, steuerung: &Steuerung, fertig: impl Fn(f64)) -> Ergebnis<()> {
+    let bloecke = bloecke(film);
+    let kopf = vorspann(film);
     // Die Länge des Verzeichnisses hängt nicht von den Orten darin ab: einmal bauen, um sie zu kennen.
     let daten_ab = (kopf.len() + verzeichnis(film, &bloecke, 0).len() + 16) as u64;
     let gesamt: u64 = bloecke.iter().map(|b| film.groesse(b)).sum();

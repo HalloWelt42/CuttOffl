@@ -44,6 +44,7 @@ Beschreibung je Stück liest er alle.
 | `tonspur` | Musik mit Platz im Film, Lautstärke und Blenden |
 | `sprache` | Zerlegt den Ton für die Spracherkennung und macht aus Wörtern Zeilen; kennt kein Netz |
 | `uebernahme` | Liest Projekte der früheren Fassung, ohne an ihnen etwas zu ändern |
+| `stufen`, `probe` | Auflösungen, Bildraten und Qualitätsstufen; Größe, Zielgröße und Vergleichsbild aus kurzen Proben |
 | `auftrag`, `steuerung` | Warteschlange, Fortschritt, Abbruch |
 | `verlauf`, `ansicht` | Widerrufen und Wiederholen; Vorschaubilder, Pegel und Vorschaukopien |
 
@@ -56,6 +57,15 @@ Die App liegt in zwei Teilen darüber:
 
 **Vorschau:** Der Player des Mac spielt die Originale direkt und liegt hinter der durchsichtigen Oberfläche. Was er nicht
 lesen kann, bekommt eine Vorschaukopie im Zwischenspeicher. Exportiert wird immer aus dem Original.
+
+**Verkleinern:** Nach jeder Änderung überschlägt der Kern die Größe nur; dafür genügt je Film eine Messung. Erst wenn der
+Nutzer die Vorschau rechnen lässt, entstehen acht kurze Proben aus dem ganzen Film und das Vergleichsbild. Jede Messung
+macht den Überschlag genauer. Von jeder Probe zählen die ersten 1,5 Sekunden nicht, so lange läuft der Kodierer an.
+
+Gemessen am 24.12.2026 an vier Videos: Der Überschlag lag meist höchstens 20 % neben den Proben, an den Enden der
+Stufenliste bis 60 %. Die Proben trafen die fertige Datei bei zwei Videos auf 7 %, bei einem bewegten Film lagen sie bis
+zu 26 % darunter, bei einer Bildschirmaufnahme bis zu 60 % darüber. Eine Zielgröße hängt daran nicht: Der Export misst
+die fertige Datei und rechnet das Bild noch einmal, wenn sie zu groß ist. Die vier Videos nutzten ihr Ziel zu 90 bis 99 %.
 
 **Untertitel** hängen am Video, nicht am Film: Wird umgestellt oder gekürzt, wandern sie mit. Im Bild zeichnet sie die
 Vorschau mit denselben Maßen und derselben Schrift wie der Export.
@@ -88,6 +98,7 @@ Vorschau mit denselben Maßen und derselben Schrift wie der Export.
     node app/pruefung/pruefen.mjs       schneidet mit Maus und Tastatur und liest Bildnummern vom Schirm und aus Exporten
     node app/pruefung/rundherum.mjs     Lautstärke, Ablegen, Entfernen, Menü, hartes Beenden
     node app/pruefung/spuren.mjs        Untertitel, Musik, Spracherkennung mit einer Attrappe, Übernahme; misst auch den Ton
+    node app/pruefung/verkleinern.mjs   Exportfenster: Stufen, Zielgröße, Bildrate, Mono, Vergleichsbild
     node app/pruefung/ansichten.mjs     alle Seiten in allen Größen, hell und dunkel, auf Abgeschnittenes
 
 Die Bedienprüfungen starten die echte App mit einem eigenen Datenordner; Projekte des Nutzers bleiben unberührt.

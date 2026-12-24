@@ -2,11 +2,10 @@
 //! Format nicht selbst abspielt, eine Kopie nur für die Vorschau. Gerendert wird immer aus dem Original.
 
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kodierer::Kodierer;
+use crate::kodierer::{Bildguete, Kodierer};
 use crate::plan::{Codec, Farbtiefe};
 use crate::programm::{als_datei, mit_bilderzahl, Laufend, Werkzeuge};
 use crate::quelle::Quelldatei;
-use crate::schnittliste::Qualitaet;
 use crate::steuerung::{Schritt, Steuerung};
 use crate::tonspur::{Tondatei, Tonort};
 use crate::zeit::Zeit;
@@ -160,7 +159,7 @@ pub fn vorschaukopie(werkzeuge: &Werkzeuge, quelle: &Quelldatei, ziel: &Path, st
             "{entflechten}scale=trunc(iw*sar*min(1\\,{VORSCHAU_HOEHE}/ih)/2)*2:trunc(min(ih\\,{VORSCHAU_HOEHE})/2)*2,setsar=1"
         );
         befehl.args(["-vf", &filter, "-fps_mode", "passthrough", "-enc_time_base", "demux"]);
-        befehl.args(kodierer.bild(codec, tiefe, Qualitaet::Mittel)?);
+        befehl.args(kodierer.bild(codec, tiefe, Bildguete::Wert(60.0), false)?);
         befehl.args(["-g", VORSCHAU_SCHLUESSELBILD, "-bf", "0"]);
     }
     let kanaele = quelle.ton.as_ref().map_or(2, |t| t.kanaele.clamp(1, 2));

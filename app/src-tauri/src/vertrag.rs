@@ -2,7 +2,10 @@
 //! Alle Zeiten sind ganze Mikrosekunden.
 
 use cuttoffl_kern::auftrag::Auftrag;
+use cuttoffl_kern::plan::Codec;
+use cuttoffl_kern::probe::Schaetzung;
 use cuttoffl_kern::schnittliste::Ausgabe;
+use cuttoffl_kern::stufen::{Aufloesung, Bildrate, Stufenname};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
@@ -36,14 +39,39 @@ pub struct Projektstand {
 pub struct Planstand {
     /// Anteil unverändert übernommener Bilder, 0 bis 1
     pub kopiert: f64,
-    /// Ungefähre Größe in Bytes; nur bekannt, wenn kopiert wird
-    #[ts(type = "number | null")]
-    pub groesse: Option<u64>,
     /// Warum trotz "Wie Original" alles neu gerechnet wird
     pub grund: Option<String>,
     pub hinweise: Vec<String>,
-    /// Bildhöhe des ersten Videos, wie es angezeigt wird
-    pub hoehe: u32,
+    /// Womit wirklich gespeichert wird, auch bei "Wie Original"
+    pub codec: Codec,
+    /// "Wie Original" und wie viele Bytes das etwa ergibt
+    pub original: Ausgabe,
+    #[ts(type = "number")]
+    pub originalgroesse: u64,
+    pub aufloesungen: Vec<Aufloesung>,
+    pub bildraten: Vec<Bildrate>,
+    pub stufen: Vec<Stufenstand>,
+}
+
+/// Eine fertige Stufe und was sie einstellt
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Stufenstand {
+    pub name: Stufenname,
+    pub aufloesung: Aufloesung,
+    pub bildrate: Bildrate,
+    pub ausgabe: Ausgabe,
+}
+
+/// Ein paar Sekunden des Exports, vorab gerechnet; Bilder und Film liegen unter `/probe/<id>/`
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Probe {
+    pub id: Uuid,
+    /// Bildpunkte des Originals und des Exports
+    pub original: (u32, u32),
+    pub export: (u32, u32),
+    pub schaetzung: Schaetzung,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

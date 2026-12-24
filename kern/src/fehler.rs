@@ -36,10 +36,22 @@ pub enum Fehler {
     Programm { programm: String, meldung: String },
     #[error("Kein passender Kodierer für {0} vorhanden.")]
     KeinKodierer(&'static str),
+    #[error(
+        "So klein geht es mit diesen Einstellungen nicht: Die Datei hätte mindestens {}. Eine kleinere Auflösung, \
+         weniger Bilder je Sekunde oder weniger Ton helfen.", groesse(*.0)
+    )]
+    ZielgroesseZuKlein(u64),
     #[error("Die Prüfung des Ergebnisses schlug fehl, es wurde nichts gespeichert: {0}")]
     Pruefung(String),
     #[error("\"{}\": {grund}", .pfad.display())]
     Datei { pfad: PathBuf, grund: std::io::Error },
+}
+
+/// Wie der Finder zählt: 1 MB sind eine Million Bytes.
+fn groesse(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    let stellen = if mb < 10.0 { 1 } else { 0 };
+    format!("{mb:.stellen$} MB").replace('.', ",")
 }
 
 impl Fehler {

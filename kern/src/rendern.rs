@@ -1,14 +1,16 @@
 //! Führt einen Plan aus. Alles entsteht in einem eigenen Ordner neben dem Ziel; erst eine geprüfte, vollständige Datei
 //! bekommt den gewünschten Namen. Nach Abbruch oder Fehler bleibt nichts liegen.
 
+use crate::auswahl::bedingung;
 use crate::einbrennen::{Einblendungen, Maler};
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kodierer::Kodierer;
+use crate::kodierer::{Bildguete, Kodierer};
 use crate::mp4::{self, Bildspur, Bildstueck, Film, Spur, Tonspur};
 use crate::plan::{planen, Abschnitt, Art, Plan, Quellen, Stueck, Ziel};
+use crate::probe::{schaetzen, Gedaechtnis, Stand, Umfeld, Zielsuche};
 use crate::programm::{als_datei, mit_bilderzahl, Werkzeuge};
 use crate::quelle::Quelldatei;
-use crate::schnittliste::{Projekt, Tonwahl, Untertitelwahl};
+use crate::schnittliste::{Projekt, Qualitaet, Tonwahl, Untertitelwahl};
 use crate::steuerung::{Schritt, Steuerung};
 use crate::ton;
 use crate::tonspur::{Tondatei, Tonstueck};
@@ -20,8 +22,12 @@ use std::process::Command;
 /// Aufwand eines kopierten Bildes gemessen an einem gerechneten, für den Fortschritt
 const AUFWAND_KOPIEREN: f64 = 0.02;
 /// Anteile am ganzen Fortschritt
-const BIS_BILD: f64 = 0.85;
-const BIS_TON: f64 = 0.92;
+const BIS_TON: f64 = 0.07;
+const BIS_BILD: f64 = 0.93;
+/// So viel vom Rest bekommt jeder Durchgang; ob noch einer folgt, zeigt sich erst danach.
+const ANTEIL_DURCHGANG: f64 = 0.65;
+/// So voll soll die gewünschte Größe mindestens werden.
+const ZIEL_VOLL: f64 = 0.92;
 /// Zugabe an den Grenzen, damit gerundete Zeiten kein Bild verlieren; kein Bild ist so kurz.
 const SPIEL: f64 = 0.0002;
 /// FFmpeg springt bei manchen Behältern so viel früher an als verlangt.
@@ -76,7 +82,6 @@ pub fn rendern(
     let tonspur = tonspur_lesen(werkzeuge, projekt, steuerung)?;
     let plan = planen(projekt, quellen)?;
     let kodierer = Kodierer::suchen(werkzeuge, steuerung)?;
-    let angaben = kodierer.bild(plan.codec, plan.farbtiefe, projekt.ausgabe.qualitaet)?;
     let ordner = match ziel.parent() {
         Some(ordner) if !ordner.as_os_str().is_empty() => ordner,
         _ => Path::new("."),
@@ -85,18 +90,61 @@ pub fn rendern(
 
     let lauf = Lauf { werkzeuge, plan: &plan, quellen, tonspur: &tonspur, steuerung };
     let texte = Einblendungen::malen(&plan, quellen, maler, werkstatt.path())?;
-    let stuecke = bilder_rechnen(&lauf, &angaben, texte.as_ref(), werkstatt.path())?;
     let tondatei = werkstatt.path().join("ton.m4a");
-    let ton_melden = |anteil| steuerung.melden(Schritt::Ton, BIS_BILD + (BIS_TON - BIS_BILD) * anteil);
+    let ton_melden = |anteil| steuerung.melden(Schritt::Ton, BIS_TON * anteil);
     let hat_ton = projekt.ausgabe.ton != Tonwahl::Ohne
         && ton::rechnen(&lauf, &kodierer, &projekt.ausgabe, &tondatei, ton_melden)?;
     let ton = if hat_ton { Some(Tonspur { spur: mp4::lesen(&tondatei, b"soun")?, datei: tondatei }) } else { None };
 
-    let film = Film { bild: bildspur(&plan, quellen, stuecke)?, ton, behaelter: projekt.ausgabe.behaelter };
+    let mut film = Film { bild: bildspur(&plan, quellen, Vec::new())?, ton, behaelter: projekt.ausgabe.behaelter };
+    let durchgang = |guete: Bildguete, ordner: &Path, von: f64, bis: f64| {
+        let sparsam = plan.kopierte_bilder() == 0;
+        let angaben = kodierer.bild(plan.codec, plan.farbtiefe, guete, sparsam)?;
+        let melden =
+            |anteil| steuerung.melden(Schritt::Bild, BIS_TON + (BIS_BILD - BIS_TON) * (von + (bis - von) * anteil));
+        bildspur(&plan, quellen, bilder_rechnen(&lauf, &angaben, texte.as_ref(), ordner, melden)?)
+    };
+    // Mit einer Zielgröße kann es mehrere Durchgänge geben; hier liegt der beste, die anderen räumen sich selbst weg.
+    let mut bester_ordner = None;
+    match projekt.ausgabe.qualitaet {
+        Qualitaet::Guete(wert) => film.bild = durchgang(Bildguete::Wert(wert), werkstatt.path(), 0.0, 1.0)?,
+        Qualitaet::Datenrate(kilobit) => {
+            film.bild = durchgang(Bildguete::Datenrate(kilobit), werkstatt.path(), 0.0, 1.0)?
+        }
+        Qualitaet::Groesse(ziel) => {
+            // Mit gleichbleibender Güte sieht ein Film besser aus als mit fester Datenrate, und nur die fertige Datei
+            // verrät ihre Größe. Also schätzen, rechnen, messen und bei Bedarf noch einmal.
+            let umfeld = Umfeld { werkzeuge, quellen, gedaechtnis: &Gedaechtnis::default(), steuerung };
+            let guete = schaetzen(umfeld, projekt)?.guete;
+            let mut suche = Zielsuche::neu(ziel, guete.unwrap_or(Zielsuche::START), ZIEL_VOLL);
+            let mut von = 0.0;
+            loop {
+                let bis = von + (1.0 - von) * ANTEIL_DURCHGANG;
+                let ordner = tempfile::tempdir_in(werkstatt.path()).map_err(Fehler::datei(werkstatt.path()))?;
+                let guete = suche.guete();
+                let voriger =
+                    std::mem::replace(&mut film.bild, durchgang(Bildguete::Wert(guete), ordner.path(), von, bis)?);
+                von = bis;
+                let groesse = mp4::groesse(&film);
+                let stand = suche.gemessen(groesse);
+                if suche.beste() == Some((guete, groesse)) {
+                    bester_ordner = Some(ordner);
+                } else {
+                    film.bild = voriger;
+                }
+                match stand {
+                    Stand::Getroffen => break,
+                    Stand::Weiter => {}
+                    Stand::Unmoeglich => return Err(Fehler::ZielgroesseZuKlein(groesse)),
+                }
+            }
+        }
+    }
     let fertig = werkstatt.path().join("film");
     mp4::schreiben(&film, &fertig, steuerung, |anteil| {
-        steuerung.melden(Schritt::Verbinden, BIS_TON + (1.0 - BIS_TON) * anteil)
+        steuerung.melden(Schritt::Verbinden, BIS_BILD + (1.0 - BIS_BILD) * anteil)
     })?;
+    drop(bester_ordner);
     steuerung.weiter()?;
     if let Some(textziel) = &textziel {
         let datei = werkstatt.path().join("untertitel");
@@ -142,8 +190,9 @@ fn bilder_rechnen(
     angaben: &[String],
     texte: Option<&Einblendungen>,
     werkstatt: &Path,
+    melden: impl Fn(f64),
 ) -> Ergebnis<Vec<(PathBuf, Spur)>> {
-    let Lauf { plan, steuerung, .. } = *lauf;
+    let plan = lauf.plan;
     let aufwand = |s: &Stueck| s.bilder.len() as f64 * if s.art == Art::Kopieren { AUFWAND_KOPIEREN } else { 1.0 };
     let gesamt: f64 = plan.stuecke.iter().map(aufwand).sum();
     let mut erledigt = 0.0;
@@ -153,7 +202,7 @@ fn bilder_rechnen(
         // Mit Text im Bild wird nichts kopiert, jeder Abschnitt ist dann genau ein Stück.
         let texte = texte.map(|t| (t, t.liste(nummer)));
         let spur = stueck_rechnen(lauf, stueck, angaben, texte, &datei, |anteil| {
-            steuerung.melden(Schritt::Bild, BIS_BILD * (erledigt + aufwand(stueck) * anteil) / gesamt);
+            melden((erledigt + aufwand(stueck) * anteil) / gesamt);
         })?;
         erledigt += aufwand(stueck);
         fertige.push((datei, spur));
@@ -180,7 +229,7 @@ impl Weg {
     }
 }
 
-fn stueck_rechnen(
+pub(crate) fn stueck_rechnen(
     lauf: &Lauf,
     stueck: &Stueck,
     angaben: &[String],
@@ -188,13 +237,14 @@ fn stueck_rechnen(
     datei: &Path,
     fertig: impl Fn(f64),
 ) -> Ergebnis<Spur> {
-    let Lauf { werkzeuge, plan, quellen, steuerung, .. } = *lauf;
+    let Lauf { werkzeuge, quellen, steuerung, .. } = *lauf;
     let quelle = &quellen[&stueck.quelle];
-    let anzahl = stueck.bilder.len();
+    let anzahl = stueck.anzahl();
+    let auswahl = auswahldatei(stueck, datei)?;
     let versuchen = |weg: Weg| {
         let mut befehl = match weg {
             Weg::Kopieren => kopieren(werkzeuge, quelle, stueck),
-            _ => neu_rechnen(werkzeuge, quelle, stueck, plan, angaben, texte, weg == Weg::Videoeinheit),
+            _ => neu_rechnen(lauf, stueck, angaben, texte, auswahl.as_deref(), weg == Weg::Videoeinheit),
         };
         befehl.args(["-frames:v", &anzahl.to_string(), "-f", "mp4"]).arg(als_datei(datei));
         mit_bilderzahl(befehl, steuerung, |bilder| fertig((bilder as f64 / anzahl as f64).min(1.0)))?;
@@ -210,6 +260,14 @@ fn stueck_rechnen(
         }
     }
     ergebnis
+}
+
+/// Bei wechselnder Bildrate wird die Auswahl zu lang für die Befehlszeile, deshalb liest FFmpeg sie aus einer Datei.
+fn auswahldatei(stueck: &Stueck, neben: &Path) -> Ergebnis<Option<PathBuf>> {
+    let Some(auswahl) = &stueck.auswahl else { return Ok(None) };
+    let datei = neben.with_extension("auswahl");
+    std::fs::write(&datei, bedingung(auswahl, stueck.bilder.start)).map_err(Fehler::datei(&datei))?;
+    Ok(Some(datei))
 }
 
 fn sprung(befehl: &mut Command, sekunden: f64) {
@@ -243,14 +301,15 @@ fn kopieren(werkzeuge: &Werkzeuge, quelle: &Quelldatei, stueck: &Stueck) -> Comm
 
 /// Rechnet ein Stück neu. Mit `videoeinheit` entpackt der Mac in Hardware, sofern sie das Format kennt.
 fn neu_rechnen(
-    werkzeuge: &Werkzeuge,
-    quelle: &Quelldatei,
+    lauf: &Lauf,
     stueck: &Stueck,
-    plan: &Plan,
     angaben: &[String],
     texte: Option<(&Einblendungen, &Path)>,
+    auswahl: Option<&Path>,
     videoeinheit: bool,
 ) -> Command {
+    let Lauf { werkzeuge, plan, quellen, .. } = *lauf;
+    let quelle = &quellen[&stueck.quelle];
     let mut befehl = werkzeuge.ffmpeg();
     if videoeinheit {
         befehl.args(["-hwaccel", "videotoolbox"]);
@@ -270,6 +329,9 @@ fn neu_rechnen(
         Ziel::Neu { breite, hoehe } => {
             if quelle.bild.halbbilder {
                 filter += ",bwdif=mode=send_frame";
+            }
+            if let Some(datei) = auswahl {
+                filter += &format!(",select=/e='{}'", datei.display());
             }
             filter += &format!(
                 ",scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={breite}:{hoehe}:force_original_aspect_ratio=decrease:\
@@ -297,7 +359,7 @@ fn neu_rechnen(
 /// Ein Stück muss genau die Bilder enthalten, die der Plan nennt. Bei kopierten verrät die Größe jedes Pakets, ob es
 /// die richtigen sind. Lieber eine Fehlermeldung als ein Video, in dem etwas fehlt.
 fn pruefen(spur: &Spur, quelle: &Quelldatei, stueck: &Stueck, weg: Weg) -> Ergebnis<()> {
-    let (soll, ist) = (stueck.bilder.len(), spur.proben.len());
+    let (soll, ist) = (stueck.anzahl(), spur.proben.len());
     if soll != ist {
         return Err(Fehler::Pruefung(format!("Ein Teil des Videos hat {ist} statt {soll} Bilder.")));
     }
@@ -340,7 +402,8 @@ fn zeiten(plan: &Plan, quelle: &Quelldatei, abschnitt: &Abschnitt, stueck: &Stue
     rang.sort_by_key(|i| spur.proben[*i].zeigen);
     let v = &quelle.verzeichnis;
     let mut zeiten = vec![0; rang.len()];
-    for (bild, probe) in stueck.bilder.clone().zip(rang) {
+    for (platz, probe) in rang.into_iter().enumerate() {
+        let bild = stueck.nummer(platz);
         let seit_beginn = (v.beginn(bild) - abschnitt.von).max(0);
         zeiten[probe] = ab + v.zeitbasis.umrechnen(seit_beginn, plan.takt);
     }

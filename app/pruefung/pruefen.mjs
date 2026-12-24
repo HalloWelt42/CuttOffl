@@ -157,7 +157,7 @@ const pruefungen = {
   async "Export wie Original: bildgenau, überwiegend kopiert"() {
     await app.menue("export");
     await bis("Exportfenster", () => app.js('!!document.querySelector(".blatt")'));
-    await app.js(`(() => { const e = document.querySelector(".blatt .eingabe"); e.value = "Fertig"; e.dispatchEvent(new Event("input", { bubbles: true })); })(); 1`);
+    await app.js(`(() => { const e = document.querySelector(".blatt [aria-label=Name]"); e.value = "Fertig"; e.dispatchEvent(new Event("input", { bubbles: true })); })(); 1`);
     await app.klick(".blatt footer .haupt");
     const datei = join(wo, "filme/Fertig.mp4");
     await bis("fertig", async () => (await app.js("window.__pruef.exporte?.fertig.length")) === 1, 30_000);
@@ -168,7 +168,7 @@ const pruefungen = {
     assert.ok(eigenschaften(datei).streams.some((s) => s.codec_type === "audio"));
   },
   async "Export abbrechen lässt nichts liegen"() {
-    await app.befehl("ausgabe_setzen", { ausgabe: { ...(await projekt()).ausgabe, video: "hevc", qualitaet: "hoch" } });
+    await app.befehl("ausgabe_setzen", { ausgabe: { ...(await projekt()).ausgabe, video: "hevc", qualitaet: { guete: 75 } } });
     await bis("alles neu", async () => (await projekt()).plan.kopiert === 0);
     await app.befehl("exportieren", { name: "Abbruch", ordner: null });
     await bis("läuft", () => app.js('window.__pruef.exporte.auftraege.some((a) => a.stand.art === "laeuft")'));

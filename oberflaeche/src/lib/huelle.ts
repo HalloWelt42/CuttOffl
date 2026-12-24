@@ -20,21 +20,24 @@ export function befehl<T = void>(name: string, werte?: Record<string, unknown>):
 }
 
 /** Für Ziehen und Regler: Kommt Neues, bevor das Letzte abgeschickt ist, zählt nur das Neue. */
-export function fliessend(name: string, werte: Record<string, unknown>): void {
+export function fliessend(name: string, werte: Record<string, unknown>): Promise<unknown> {
   const wartet = wartend.has(name);
   wartend.set(name, werte);
-  if (wartet) return;
+  if (wartet) return reihe;
   reihe = reihe.then(async () => {
     const neueste = wartend.get(name);
     wartend.delete(name);
     await invoke(name, neueste).catch((grund: unknown) => melden(String(grund)));
   });
+  return reihe;
 }
 
 const ADRESSE = "cuttoffl://localhost";
 /** Ein Bild zu dieser Zeit oder eines höchstens `spielraum` davor, wenn das schneller geht. */
 export const bildadresse = (video: string, mikro: number, spielraum = 0) =>
   `${ADRESSE}/bild/${video}/${Math.round(mikro)}/${Math.round(spielraum)}`;
+/** Eine gerechnete Probe des Exports: "vorher", "nachher" oder "film" */
+export const probenadresse = (probe: string, was: string) => `${ADRESSE}/probe/${probe}/${was}`;
 export const titeladresse = (projekt: string, stand: number) => `${ADRESSE}/titel/${projekt}?${stand}`;
 
 const pegelLager = new Map<string, Promise<Uint8Array | null>>();
