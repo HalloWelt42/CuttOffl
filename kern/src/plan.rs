@@ -1,0 +1,403 @@
+//! Rechnet aus Schnittliste und Quellen aus, was beim Rendern geschieht. Hier läuft kein Programm; der Plan lässt sich
+//! deshalb auch vorab zeigen: was kopiert wird, was neu gerechnet wird und warum.
+
+use crate::fehler::{Ergebnis, Fehler};
+use crate::quelle::{Bildformat, Quelldatei};
+use crate::schnittliste::{Ausgabe, Clip, Projekt, Videoformat};
+use crate::zeit::Zeit;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::ops::Range;
+use uuid::Uuid;
+
+/// Gelesene Quellen nach ihrer Kennung im Projekt.
+pub type Quellen = HashMap<Uuid, Quelldatei>;
+
+/// Ab dieser Länge gilt ein Bild als Standbild, das ein Schnitt mittendrin teilen darf (Bildschirmaufnahmen halten ein
+/// Bild oft sekundenlang). Kürzere Bilder gehören ganz zu dem Clip, in dem sie beginnen.
+const STANDBILD: Zeit = Zeit(100_000);
+
+/// Zeittakt der Ausgabe, wenn die Quellen verschieden zählen; 90000 trifft alle üblichen Bildraten.
+const GEMEINSAMER_TAKT: i64 = 90_000;
+
+/// Name bei FFmpeg für 8 Bit mit vollem Zahlenbereich
+const VOLLER_BEREICH: &str = "yuvj420p";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Art {
+    Kopieren,
+    Rechnen,
+}
+
+/// Bilder, die in einem Zug entstehen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stueck {
+    pub quelle: Uuid,
+    pub bilder: Range<usize>,
+    pub art: Art,
+}
+
+/// Ein zusammenhängender Teil einer Quelle. `von` und `bis` in Ticks der Quelle; nur bei Standbildern weichen sie vom
+/// Beginn des ersten und vom Ende des letzten Bildes ab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Abschnitt {
+    pub quelle: Uuid,
+    pub bilder: Range<usize>,
+    pub von: i64,
+    pub bis: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    Hevc,
+}
+
+impl Codec {
+    fn aus_name(name: &str) -> Option<Codec> {
+        match name {
+            "h264" => Some(Codec::H264),
+            "hevc" => Some(Codec::Hevc),
+            _ => None,
+        }
+    }
+}
+
+/// Wie fein und wie weit Helligkeit gespeichert wird
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Farbtiefe {
+    AchtBit,
+    /// Wie bei vielen Bildschirmaufnahmen: 8 Bit, die den ganzen Zahlenbereich nutzen
+    AchtBitVoll,
+    ZehnBit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ziel {
+    /// Alles wie in der Quelle, auch die Drehung; neu gerechnete Ränder passen sich an.
+    WieQuelle(Bildformat),
+    /// Jedes Bild wird neu gerechnet, aufrecht und mit quadratischen Bildpunkten.
+    Neu { breite: u32, hoehe: u32 },
+}
+
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub abschnitte: Vec<Abschnitt>,
+    pub stuecke: Vec<Stueck>,
+    pub ziel: Ziel,
+    pub codec: Codec,
+    pub farbtiefe: Farbtiefe,
+    /// Ticks je Sekunde in der Ausgabe
+    pub takt: i64,
+    /// Warum alles neu gerechnet wird, obwohl "wie Quelle" gewählt ist
+    pub grund: Option<String>,
+    /// Was der Nutzer vor dem Rendern wissen sollte
+    pub hinweise: Vec<String>,
+}
+
+impl Plan {
+    pub fn bilder(&self) -> usize {
+        self.stuecke.iter().map(|s| s.bilder.len()).sum()
+    }
+
+    pub fn kopierte_bilder(&self) -> usize {
+        self.stuecke.iter().filter(|s| s.art == Art::Kopieren).map(|s| s.bilder.len()).sum()
+    }
+}
+
+pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
+    if projekt.clips.is_empty() {
+        return Err(Fehler::SchnittlisteLeer);
+    }
+    let mut abschnitte: Vec<Abschnitt> = Vec::new();
+    for (nummer, clip) in projekt.clips.iter().enumerate() {
+        let neu = abschnitt(clip, quelle(quellen, clip.quelle)?).ok_or_else(|| {
+            Fehler::Schnitt(format!(
+                "Clip {} enthält kein Bild. Er liegt hinter dem Ende des Videos oder ist zu kurz.",
+                nummer + 1
+            ))
+        })?;
+        // Zwei Clips, die nahtlos aufeinander folgen, sind für das Rendern einer.
+        match abschnitte.last_mut() {
+            Some(letzter)
+                if letzter.quelle == neu.quelle && letzter.bis == neu.von && letzter.bilder.end == neu.bilder.start =>
+            {
+                letzter.bis = neu.bis;
+                letzter.bilder.end = neu.bilder.end;
+            }
+            _ => abschnitte.push(neu),
+        }
+    }
+    let benutzt = benutzte(&abschnitte, quellen)?;
+    let erstes = &benutzt[0].bild;
+    let wie_quelle = projekt.ausgabe.video == Videoformat::WieQuelle && projekt.ausgabe.hoehe.is_none();
+    let grund = if wie_quelle { warum_neu_rechnen(&benutzt) } else { None };
+    let kopieren = wie_quelle && grund.is_none();
+
+    let codec = match projekt.ausgabe.video {
+        Videoformat::H264 => Codec::H264,
+        Videoformat::Hevc => Codec::Hevc,
+        Videoformat::WieQuelle if erstes.zehn_bit() => Codec::Hevc,
+        Videoformat::WieQuelle => Codec::aus_name(&erstes.codec).unwrap_or(Codec::H264),
+    };
+    let tief = benutzt.iter().any(|q| q.bild.zehn_bit());
+    let farbtiefe = if tief && codec == Codec::Hevc {
+        Farbtiefe::ZehnBit
+    } else if kopieren && erstes.punktformat == VOLLER_BEREICH {
+        Farbtiefe::AchtBitVoll
+    } else {
+        Farbtiefe::AchtBit
+    };
+    let mut hinweise = Vec::new();
+    if tief && farbtiefe != Farbtiefe::ZehnBit {
+        hinweise.push(
+            "H.264 speichert hier nur 8 Bit je Farbe. Feine Verläufe und HDR gehen verloren, HEVC behält sie.".into(),
+        );
+    }
+    if benutzt.iter().any(|q| q.bild.hdr()) && benutzt.iter().any(|q| !q.bild.hdr()) {
+        hinweise.push("Das Projekt mischt Videos mit und ohne HDR. Farben und Helligkeit können springen.".into());
+    }
+    let stuecke = abschnitte.iter().flat_map(|a| zerlegen(a, &quellen[&a.quelle], kopieren)).collect();
+    let ziel = if kopieren { Ziel::WieQuelle(erstes.clone()) } else { zielgroesse(erstes, &projekt.ausgabe) };
+    Ok(Plan { takt: takt(&benutzt), abschnitte, stuecke, ziel, codec, farbtiefe, grund, hinweise })
+}
+
+fn quelle(quellen: &Quellen, id: Uuid) -> Ergebnis<&Quelldatei> {
+    quellen.get(&id).ok_or_else(|| Fehler::Schnitt("Eine Quelle des Projekts wurde noch nicht gelesen.".into()))
+}
+
+fn benutzte<'a>(abschnitte: &[Abschnitt], quellen: &'a Quellen) -> Ergebnis<Vec<&'a Quelldatei>> {
+    let mut gesehen: Vec<Uuid> = Vec::new();
+    for a in abschnitte {
+        if !gesehen.contains(&a.quelle) {
+            gesehen.push(a.quelle);
+        }
+    }
+    gesehen.into_iter().map(|id| quelle(quellen, id)).collect()
+}
+
+fn abschnitt(clip: &Clip, quelle: &Quelldatei) -> Option<Abschnitt> {
+    let v = &quelle.verzeichnis;
+    let mut bilder = v.bereich(quelle.nullpunkt, clip.von, clip.bis);
+    let ticks = |zeit: Zeit| {
+        let basis = v.zeitbasis;
+        let oben = (zeit + quelle.nullpunkt).0 as i128 * basis.nenner as i128;
+        (oben / (basis.zaehler as i128 * 1_000_000)) as i64
+    };
+    let ende_datei = quelle.dauer();
+    if clip.von >= ende_datei {
+        return None;
+    }
+    let mut von = v.beginn(bilder.start);
+    if bilder.start > 0 && quelle.beginn(bilder.start) - clip.von > STANDBILD {
+        bilder.start -= 1;
+        von = ticks(clip.von);
+    }
+    let mut bis = v.beginn(bilder.end);
+    if quelle.beginn(bilder.end) - clip.bis > STANDBILD {
+        bis = ticks(clip.bis);
+    }
+    (!bilder.is_empty() && bis > von).then_some(Abschnitt { quelle: clip.quelle, bilder, von, bis })
+}
+
+/// Der Grund, warum sich die Quellen nicht ohne neues Rechnen verbinden lassen, oder nichts.
+fn warum_neu_rechnen(quellen: &[&Quelldatei]) -> Option<String> {
+    let erstes = &quellen[0].bild;
+    let grund = if quellen.iter().any(|q| q.bild != *erstes) {
+        "Die Videos unterscheiden sich in Größe, Codec, Drehung oder Farben."
+    } else if Codec::aus_name(&erstes.codec).is_none() {
+        "Kopieren geht nur bei H.264 und HEVC."
+    } else if !quellen.iter().all(|q| q.springbar) {
+        "Dieser Dateityp lässt sich nicht bildgenau anspringen."
+    } else if erstes.halbbilder {
+        "Das Video besteht aus Halbbildern."
+    } else if !matches!(
+        (erstes.codec.as_str(), erstes.punktformat.as_str()),
+        (_, "yuv420p" | VOLLER_BEREICH) | ("hevc", "yuv420p10le")
+    ) {
+        "Die Farbabtastung des Videos lässt sich an den Schnitten nicht genauso nachrechnen."
+    } else {
+        return None;
+    };
+    Some(grund.into())
+}
+
+/// Teilt einen Abschnitt: die Mitte zwischen zwei Schnittstellen wird kopiert, die Ränder werden neu gerechnet.
+fn zerlegen(abschnitt: &Abschnitt, quelle: &Quelldatei, kopieren: bool) -> Vec<Stueck> {
+    let Range { start, end } = abschnitt.bilder;
+    let stellen = quelle.verzeichnis.schnittstellen();
+    let stueck = |bilder: Range<usize>, art| Stueck { quelle: abschnitt.quelle, bilder, art };
+    let mitte = kopieren
+        .then(|| {
+            let erste = *stellen.get(stellen.partition_point(|s| *s < start))?;
+            let letzte = stellen[stellen.partition_point(|s| *s <= end).checked_sub(1)?];
+            (erste < letzte).then_some(erste..letzte)
+        })
+        .flatten();
+    let teile = match mitte {
+        Some(m) => vec![
+            stueck(start..m.start, Art::Rechnen),
+            stueck(m.clone(), Art::Kopieren),
+            stueck(m.end..end, Art::Rechnen),
+        ],
+        None => vec![stueck(start..end, Art::Rechnen)],
+    };
+    teile.into_iter().filter(|s| !s.bilder.is_empty()).collect()
+}
+
+fn zielgroesse(erstes: &Bildformat, ausgabe: &Ausgabe) -> Ziel {
+    let gerade = |wert: f64| ((wert / 2.0).round() as u32 * 2).max(2);
+    let (breite, hoehe) = erstes.angezeigt();
+    let ziel = ausgabe.hoehe.unwrap_or(hoehe);
+    Ziel::Neu { breite: gerade(breite as f64 * ziel as f64 / hoehe as f64), hoehe: gerade(ziel as f64) }
+}
+
+fn takt(quellen: &[&Quelldatei]) -> i64 {
+    let basis = quellen[0].verzeichnis.zeitbasis;
+    let gleich = quellen.iter().all(|q| q.verzeichnis.zeitbasis == basis);
+    if gleich && basis.zaehler == 1 && basis.nenner <= u32::MAX as i64 {
+        basis.nenner
+    } else {
+        GEMEINSAMER_TAKT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quelle::{Bildverzeichnis, Farbraum, Paket};
+    use crate::zeit::Zeitbasis;
+
+    fn format() -> Bildformat {
+        Bildformat {
+            codec: "h264".into(),
+            breite: 1920,
+            hoehe: 1080,
+            punktformat: "yuv420p".into(),
+            punktverhaeltnis: (1, 1),
+            drehung: 0,
+            farbraum: Farbraum::default(),
+            halbbilder: false,
+        }
+    }
+
+    /// 25 Bilder je Sekunde, alle 50 Bilder ein Schlüsselbild
+    fn datei(bilder: i64, bild: Bildformat) -> Quelldatei {
+        let pakete = (0..bilder).map(|i| Paket { pts: i, groesse: 1, schluessel: i % 50 == 0 }).collect();
+        mit_paketen(pakete, bild)
+    }
+
+    fn mit_paketen(pakete: Vec<Paket>, bild: Bildformat) -> Quelldatei {
+        Quelldatei {
+            pfad: "a.mp4".into(),
+            strom: 0,
+            bild,
+            ton: None,
+            verzeichnis: Bildverzeichnis::neu(Zeitbasis { zaehler: 1, nenner: 25 }, pakete, 1),
+            nullpunkt: Zeit::NULL,
+            springbar: true,
+        }
+    }
+
+    fn bild(nummer: i64) -> Zeit {
+        Zeit(nummer * 40_000)
+    }
+
+    fn projekt(clips: &[(i64, i64)], datei: Quelldatei) -> (Projekt, Quellen) {
+        let mut p = Projekt::default();
+        let q = p.quelle_aufnehmen("a.mp4");
+        for (a, b) in clips {
+            p.anhaengen(q, bild(*a), bild(*b)).unwrap();
+        }
+        (p, Quellen::from([(q, datei)]))
+    }
+
+    fn teile(plan: &Plan) -> Vec<(Range<usize>, Art)> {
+        plan.stuecke.iter().map(|s| (s.bilder.clone(), s.art)).collect()
+    }
+
+    use Art::{Kopieren, Rechnen};
+
+    #[test]
+    fn mitte_kopieren_raender_rechnen() {
+        let (p, q) = projekt(&[(30, 170)], datei(500, format()));
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!(teile(&plan), [(30..50, Rechnen), (50..150, Kopieren), (150..170, Rechnen)]);
+        assert_eq!((plan.bilder(), plan.kopierte_bilder()), (140, 100));
+    }
+
+    #[test]
+    fn genau_auf_schluesselbildern_wird_nur_kopiert() {
+        let (p, q) = projekt(&[(50, 100), (450, 500)], datei(500, format()));
+        assert_eq!(teile(&planen(&p, &q).unwrap()), [(50..100, Kopieren), (450..500, Kopieren)]);
+    }
+
+    #[test]
+    fn zwischen_zwei_schluesselbildern_wird_nur_gerechnet() {
+        let (p, q) = projekt(&[(51, 99)], datei(500, format()));
+        assert_eq!(teile(&planen(&p, &q).unwrap()), [(51..99, Rechnen)]);
+    }
+
+    #[test]
+    fn geteilter_clip_kostet_nichts() {
+        let (p, q) = projekt(&[(50, 77), (77, 150)], datei(500, format()));
+        assert_eq!(teile(&planen(&p, &q).unwrap()), [(50..150, Kopieren)]);
+    }
+
+    #[test]
+    fn andere_groesse_rechnet_alles() {
+        let (mut p, q) = projekt(&[(50, 100)], datei(500, format()));
+        p.ausgabe.hoehe = Some(720);
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!(teile(&plan), [(50..100, Rechnen)]);
+        assert_eq!(plan.ziel, Ziel::Neu { breite: 1280, hoehe: 720 });
+        assert_eq!(plan.grund, None, "gewollt, also kein Grund zu nennen");
+    }
+
+    #[test]
+    fn verschiedene_quellen_nennen_den_grund() {
+        let (mut p, mut q) = projekt(&[(50, 100)], datei(500, format()));
+        let zweite = p.quelle_aufnehmen("b.mp4");
+        p.anhaengen(zweite, bild(0), bild(10)).unwrap();
+        q.insert(zweite, datei(100, Bildformat { breite: 1280, hoehe: 720, ..format() }));
+        let plan = planen(&p, &q).unwrap();
+        assert!(plan.grund.unwrap().contains("Größe"));
+        assert_eq!(plan.stuecke.iter().filter(|s| s.art == Kopieren).count(), 0);
+    }
+
+    #[test]
+    fn hochformat_steht_aufrecht() {
+        let (mut p, q) = projekt(&[(0, 10)], datei(500, Bildformat { drehung: 90, ..format() }));
+        p.ausgabe.video = Videoformat::H264;
+        assert_eq!(planen(&p, &q).unwrap().ziel, Ziel::Neu { breite: 1080, hoehe: 1920 });
+    }
+
+    #[test]
+    fn standbild_wird_mitten_im_bild_geteilt() {
+        // Bild 1 beginnt bei 0,04 s und steht bis 4 s.
+        let pakete = [0, 1, 100, 101].map(|pts| Paket { pts, groesse: 1, schluessel: pts == 0 }).to_vec();
+        let (p, q) = projekt(&[(25, 50)], mit_paketen(pakete, format()));
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!(plan.abschnitte.len(), 1);
+        let a = &plan.abschnitte[0];
+        assert_eq!((a.bilder.clone(), a.von, a.bis), (1..2, 25, 50));
+    }
+
+    #[test]
+    fn clip_hinter_dem_ende_wird_gemeldet() {
+        let (p, q) = projekt(&[(0, 10), (600, 700)], datei(500, format()));
+        assert!(planen(&p, &q).unwrap_err().to_string().contains("Clip 2"));
+        assert!(matches!(planen(&Projekt::default(), &q), Err(Fehler::SchnittlisteLeer)));
+    }
+
+    #[test]
+    fn zehn_bit_bleibt_oder_wird_genannt() {
+        let tief = Bildformat { codec: "hevc".into(), punktformat: "yuv420p10le".into(), ..format() };
+        let (mut p, q) = projekt(&[(10, 100)], datei(500, tief));
+        assert_eq!(planen(&p, &q).unwrap().farbtiefe, Farbtiefe::ZehnBit);
+        p.ausgabe.video = Videoformat::H264;
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!((plan.farbtiefe, plan.hinweise.len()), (Farbtiefe::AchtBit, 1));
+    }
+}

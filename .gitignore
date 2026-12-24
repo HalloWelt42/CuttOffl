@@ -1,41 +1,8 @@
-# Python
-.venv/
-__pycache__/
-*.pyc
-
-# macOS / Editor
+target/
+node_modules/
+dist/
 .DS_Store
 .idea/
 .vscode/
-
-# Env
 .env
-
-# Nutzer-Konfiguration (lokale Pfade)
-user_config.json
-
-# Daten (niemals ins Repo)
-data/originals/*
-data/proxies/*
-data/exports/*
-data/thumbs/*
-data/sprites/*
-data/waveforms/*
-data/transcripts/*
-data/tmp/*
-data/db/*
-data/demo/*
-data/tts-cache/*
-!data/**/.gitkeep
-
-# Laufzeit
-logs/
-
-# Lokale Notizen (nie ins Repo)
 notes/
-
-# Node / Vite
-node_modules/
-dist/
-.vite/
-package-lock.json

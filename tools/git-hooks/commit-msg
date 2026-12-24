@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Prüft die Commit-Nachricht: beginnt mit der Ticket-Kennung der Pinnwand ("CUT-12: ..."), nennt kein Werkzeug und
+# trägt keine Zeile zur Urheberschaft, nur gerade Zeichen (kein Gedankenstrich, keine typografischen Anführungszeichen).
+NACHRICHT="$1"
+[ -f "$NACHRICHT" ] || exit 0
+ERSTE="$(grep -v '^#' "$NACHRICHT" | head -1)"
+if ! printf '%s' "$ERSTE" | grep -qE '^(CUT|HELF)-[0-9]+(, (CUT|HELF)-[0-9]+)*: .+'; then
+  echo "Commit-Nachricht blockiert: Sie beginnt nicht mit einer Ticket-Kennung wie \"CUT-12: ...\"."
+  exit 1
+fi
+if grep -v '^#' "$NACHRICHT" | grep -qiE 'claude|anthropic|co-authored-by|generated with|copilot|chatgpt'; then
+  echo "Commit-Nachricht blockiert: Werkzeugnennung oder Zeile zur Urheberschaft."
+  exit 1
+fi
+if grep -v '^#' "$NACHRICHT" | LC_ALL=C grep -q $'\xe2\x80[\x93\x94\x98\x99\x9c\x9d\x9e]'; then
+  echo "Commit-Nachricht blockiert: typografische Zeichen (Gedankenstrich oder Anführungszeichen), bitte gerade Zeichen."
+  exit 1
+fi
+exit 0

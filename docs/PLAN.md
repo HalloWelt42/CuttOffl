@@ -1,0 +1,65 @@
+# CuttOffl - Plan des Neubaus
+
+Neubau als Mac-App, beschlossen am 24.12.2026 (CUT-1). Die bisherige Fassung für den Browser bleibt auf dem Zweig `main`
+unverändert; der Neubau entsteht auf dem Zweig `neubau`.
+
+## Entscheidungen
+
+| Frage | Wahl |
+|---|---|
+| Form | Mac-App mit Tauri. Der Kern hängt nicht an Tauri, ein Dienst für den Raspberry Pi bleibt möglich |
+| Kern | Rust, ruft `ffmpeg` und `ffprobe` als eigene Programme auf. Kein Python |
+| Quellen | Werden nur gelesen. Sie bleiben, wo sie liegen, und werden nicht in eine Bibliothek kopiert |
+| Projekt | Eine JSON-Datei mit Formatnummer: Quellen, Clips, Ausgabe. Mehrere Quellen je Projekt |
+| Zeit | Ganze Mikrosekunden ab Beginn der Quelle. Ein Clip enthält alle Bilder, die ab `von` und vor `bis` beginnen |
+| Schnitt | Immer auf das Bild genau. Die Mitte zwischen zwei Schlüsselbildern des Originals wird kopiert, nur die Ränder werden neu gerechnet |
+| Ton | Wird immer neu kodiert, auf das Abtastmuster genau. Kopierte AAC-Blöcke würden den Ton an jedem Schnitt verschieben |
+| Zusammenfügen | Eigener MP4-Schreiber. Jedes Stück behält seine Formatbeschreibung, jedes Bild seine Zeit aus der Quelle |
+| Ausgabe | MP4 und MOV, H.264 und HEVC, 8 und 10 Bit |
+| Kodierer | Videoeinheit des Mac, sonst Software, falls das FFmpeg sie mitbringt |
+
+## Warum ein eigener MP4-Schreiber
+
+Kopierte und neu gerechnete Bilder brauchen verschiedene Angaben zum Entpacken. Das Zusammenfügen von FFmpeg behält nur
+die erste. Gemessen am 24.12.2026 mit einem HEVC-Video: Apples Decoder las 50 von 350 Bildern. Mit einer eigenen
+Beschreibung je Stück liest er alle.
+
+## Sicherungen beim Rendern
+
+- Nach jedem Stück zählt der Kern die Bilder nach, bei kopierten vergleicht er dazu die Größe jedes Pakets.
+- Stimmt etwas nicht, nimmt er den nächstsicheren Weg: Kopieren, Videoeinheit, Software. Nötig ist das wirklich: Bei
+  einem 4K-Video verlor die Videoeinheit nach dem Anspringen das erste Bild.
+- Alles entsteht in einem Ordner neben dem Ziel. Erst die fertige Datei bekommt ihren Namen, vorhandene Dateien werden
+  nie überschrieben, nach Abbruch oder Fehler bleibt nichts liegen.
+
+## Aufbau
+
+| Baustein | Aufgabe |
+|---|---|
+| `schnittliste` | Projekt des Nutzers und was man damit tun kann |
+| `quelle` | Format und Verzeichnis aller Bilder einer Datei, immer aus dem Original |
+| `plan` | Was kopiert und was gerechnet wird, und warum; startet kein Programm |
+| `rendern`, `ton`, `mp4` | Führen den Plan aus |
+| `auftrag`, `steuerung` | Warteschlange, Fortschritt, Abbruch |
+
+## Etappen
+
+1. **Kern** (fertig): Schnittliste, Rendern, Aufträge, Messung an Prüfvideos.
+2. **Entwürfe der Oberfläche**: zeigen, wählen, dann erst bauen.
+3. **Mac-App**: Videos öffnen, schneiden, ausgeben. FFmpeg liegt der App bei, gebaut ohne GPL-Teile, denn die
+   Videoeinheit genügt. Zuerst prüfen, ob die Vorschau im App-Fenster flüssig springt. `NOTICE.md` neu fassen.
+4. **Untertitel und Tonspur**: dazu Fortschritt und Abbruch über dieselbe Warteschlange; Übernahme alter Projekte.
+
+## Bekannte Grenzen des Kerns
+
+- H.264 mit 10 Bit, Halbbilder und Transportströme werden ganz neu gerechnet, ebenso Projekte aus ungleichen Videos.
+- Offene Bildgruppen (häufig bei HEVC aus Software) taugen nicht als Schnittstelle, dort wird mehr neu gerechnet.
+- Zusatzangaben zu Dolby Vision und HDR10 sind noch nicht geprüft.
+
+## Prüfen
+
+    cargo test
+
+Die Tests erzeugen Videos, die in jedem Bild ihre Nummer tragen und alle zehn Bilder knacken. Jedes gerenderte Video
+wird mit FFmpeg und auf dem Mac zusätzlich mit AVFoundation gelesen; Reihenfolge, Zeit und Ton müssen stimmen. Nötig sind
+`ffmpeg` mit libx264 und libx265 sowie die Xcode-Werkzeuge.

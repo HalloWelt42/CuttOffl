@@ -1,0 +1,24 @@
+# Arbeitsbereich von CuttOffl: der Kern ist eine Bibliothek ohne Oberfläche und ohne Netz. Die Mac-App kommt als eigene
+# Hülle dazu (docs/PLAN.md, Etappe 3).
+[workspace]
+resolver = "2"
+members = ["kern"]
+
+[workspace.package]
+version = "0.23.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+tempfile = "3"
+
+[profile.release]
+strip = false
+
+# Die Messungen lesen und erzeugen ganze Videos Bild für Bild.
+[profile.test]
+opt-level = 1
