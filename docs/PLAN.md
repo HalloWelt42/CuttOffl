@@ -1,7 +1,7 @@
 # CuttOffl - Plan des Neubaus
 
-Neubau als Mac-App, beschlossen am 24.12.2026 (CUT-1). Die bisherige Fassung für den Browser bleibt auf dem Zweig `main`
-unverändert; der Neubau entsteht auf dem Zweig `neubau`.
+Neubau als Mac-App, beschlossen am 24.12.2026 (CUT-1). Seit CUT-3 liegt er auf `main` und löst die
+Fassung für den Browser ab. Deren letzter Stand ist der Commit `06a822b`.
 
 ## Entscheidungen
 
