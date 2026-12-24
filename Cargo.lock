@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "cuttoffl-app"
-version = "0.25.0"
+version = "0.25.1"
 dependencies = [
  "block2",
  "cuttoffl-kern",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "cuttoffl-kern"
-version = "0.25.0"
+version = "0.25.1"
 dependencies = [
  "rusqlite",
  "serde",

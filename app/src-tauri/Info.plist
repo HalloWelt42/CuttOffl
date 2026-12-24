@@ -30,6 +30,8 @@
   <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Damit CuttOffl Untertitel erkennen kann, geht der Ton eines Videos an deine Leitstelle im eigenen Netz.</string>
   <key>NSNetworkVolumesUsageDescription</key>
   <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
   <key>NSRemovableVolumesUsageDescription</key>

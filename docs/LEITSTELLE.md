@@ -16,6 +16,9 @@ unter Einstellungen, Spracherkennung. Dort lässt sich das Modell wechseln.
 Das Zertifikat prüft die App mit den Stammzertifikaten des Mac. Eine eigene Zertifikatsstelle muss dort also als
 vertrauenswürdig eingetragen sein.
 
+Beim ersten Mal fragt macOS, ob CuttOffl Geräte im lokalen Netzwerk finden darf. Ohne diese Erlaubnis erreicht die App
+die Leitstelle nicht; ändern lässt sie sich in den Systemeinstellungen unter Datenschutz & Sicherheit.
+
 ## Was die App fragt
 
 | Anfrage | Zweck |

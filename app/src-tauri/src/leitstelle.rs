@@ -136,6 +136,11 @@ fn meldung(text: impl Into<String>) -> Fehler {
 fn uebersetzt(fehler: ureq::Error) -> Fehler {
     let was = match fehler {
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "Dieser Mac kennt das Zertifikat der Leitstelle nicht.",
+        // So antwortet macOS, wenn der Nutzer der App das lokale Netzwerk nicht erlaubt hat.
+        ureq::Error::Io(f) if f.kind() == std::io::ErrorKind::HostUnreachable => {
+            "Die Leitstelle ist nicht erreichbar. Darf CuttOffl ins lokale Netzwerk? Das steht in den Systemeinstellungen \
+             unter Datenschutz & Sicherheit."
+        }
         _ => "Die Leitstelle antwortet nicht. Ist sie eingeschaltet und im selben Netz?",
     };
     meldung(was)
