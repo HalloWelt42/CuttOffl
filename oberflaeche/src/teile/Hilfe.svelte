@@ -5,6 +5,8 @@
     ["Kürzen", "Zieh am Rand eines Clips. Rechts oben geht es Bild für Bild."],
     ["Umstellen", "Zieh einen Clip an seinen neuen Platz."],
     ["Aussuchen", "Klick links auf ein Video, dann siehst du das ganze Original. Mit I und O markierst du eine Stelle, mit ⏎ kommt sie in den Schnitt."],
+    ["Musik", "Zieh eine Musikdatei ins Fenster. Sie beginnt am Abspielkopf und lässt sich verschieben, kürzen und blenden. Der Lautsprecher links neben den Clips schaltet deren eigenen Ton aus."],
+    ["Untertitel", "Liegt neben dem Video eine SRT-Datei mit demselben Namen, kommt sie von selbst mit. Du kannst auch eine ins Fenster ziehen oder die Zeilen rechts selbst schreiben."],
     ["Exportieren", "Mit \"Wie Original\" wird das meiste nur kopiert. Das geht schnell und kostet keine Qualität. Neu gerechnet werden nur die schraffierten Stellen an den Schnitten."],
   ] as const;
   const TASTEN = [
@@ -14,7 +16,8 @@
     ["Fünf Sekunden", "J L"],
     ["Voriger & nächster Schnitt", "↑ ↓"],
     ["Teilen", "S"],
-    ["Clip entfernen", "⌫"],
+    ["Entfernen", "⌫"],
+    ["Untertitel einfügen", "⌘T"],
     ["Anfang & Ende markieren", "I O"],
     ["Markiertes übernehmen", "⏎"],
     ["Widerrufen & Wiederholen", "⌘Z ⇧⌘Z"],

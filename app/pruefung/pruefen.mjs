@@ -103,7 +103,7 @@ const pruefungen = {
   },
   async "Bild für Bild kürzen"() {
     await app.maus(await app.mitte(".clip:nth-child(1) .schild"));
-    await bis("Clip 1 gewählt", () => app.text(".neben .tafelkopf").then((t) => t.includes("Clip 1")));
+    await bis("Clip 1 gewählt", () => app.text(".neben .wer").then((t) => t.includes("Clip 1")));
     await app.klick('[title="Ende ein Bild früher"]');
     await clipsWerden([[0, 99], [150, 250]]);
     await app.klick('[title="Anfang ein Bild später"]');

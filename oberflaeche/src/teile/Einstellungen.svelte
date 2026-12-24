@@ -3,6 +3,7 @@
   import { befehl, fragen } from "../lib/huelle";
   import { einstellen } from "../lib/tun.svelte";
   import { z } from "../lib/zustand.svelte";
+  import Erkennungskarte from "./Erkennungskarte.svelte";
   import Halten from "./Halten.svelte";
   import Schiene from "./Schiene.svelte";
   import Taste from "./Taste.svelte";
@@ -67,6 +68,16 @@
           />
           <Taste icon="folder-open" text="Ändern" titel="Anderen Ordner wählen" klick={ordner} />
         </div>
+      </div>
+    </div>
+  </section>
+  {#if z.erkennt}<Erkennungskarte />{/if}
+  <section class="gruppe">
+    <span class="etikett">Frühere Projekte</span>
+    <div class="tafel">
+      <div class="einstellung">
+        <span>Übernehmen</span><span class="leise">Aus dem Datenordner der CuttOffl-Fassung für den Browser. Er bleibt, wie er ist.</span>
+        <Taste icon="folder-open" text="Ordner wählen" titel="Ordner mit den früheren Projekten wählen" tut="altprojekte" />
       </div>
     </div>
   </section>

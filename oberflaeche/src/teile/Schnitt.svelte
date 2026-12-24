@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Projektstand } from "../vertrag/Projektstand";
   import { z } from "../lib/zustand.svelte";
-  import Clipwerte from "./Clipwerte.svelte";
+  import Neben from "./Neben.svelte";
   import Original from "./Original.svelte";
   import Pult from "./Pult.svelte";
   import Schirm from "./Schirm.svelte";
@@ -14,7 +14,7 @@
 <main class="buehne">
   <Schirm />
   {#if !z.vollbild}
-    <Clipwerte {projekt} />
+    <Neben {projekt} />
     <div class="boden">
       {#if video?.stand.art === "bereit"}<Original {video} dauer={video.stand.dauer} {projekt} />{/if}
       <section class="tafel"><Pult {projekt} /><Spuren {projekt} /></section>

@@ -5,7 +5,7 @@ resolver = "2"
 members = ["kern", "app/src-tauri"]
 
 [workspace.package]
-version = "0.24.1"
+version = "0.25.0"
 edition = "2021"
 publish = false
 
@@ -16,6 +16,8 @@ thiserror = "2"
 ts-rs = { version = "12", features = ["uuid-impl"] }
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 tempfile = "3"
+# SQLite kommt mit; ein installiertes wird nicht gebraucht
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [profile.release]
 # Das Entfernen über Cargo bricht mit der installierten Rust-Fassung ab; tools/installieren.sh überlässt es dem Linker

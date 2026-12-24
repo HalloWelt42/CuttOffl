@@ -81,3 +81,16 @@ export function ungenutzt(dauer: number, genutzt: { von: number; bis: number }[]
   if (ab < dauer) weg.push([ab, dauer]);
   return weg;
 }
+
+/** Verteilt Stücke auf Bahnen, in denen sich keine zwei überdecken. */
+export function bahnen(stuecke: { id: string; ab: number; von: number; bis: number }[]): Map<string, number> {
+  const enden: number[] = [];
+  const platz = new Map<string, number>();
+  for (const s of [...stuecke].sort((a, b) => a.ab - b.ab)) {
+    const frei = enden.findIndex((ende) => ende <= s.ab);
+    const bahn = frei < 0 ? enden.length : frei;
+    enden[bahn] = s.ab + s.bis - s.von;
+    platz.set(s.id, bahn);
+  }
+  return platz;
+}

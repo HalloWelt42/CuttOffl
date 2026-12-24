@@ -2,7 +2,7 @@
 //!
 //! - `/bild/<Video>/<Mikrosekunden>/<Spielraum>`: das Bild zu dieser Zeit oder ein schneller lesbares höchstens so viele
 //!   Mikrosekunden davor, JPEG
-//! - `/pegel/<Video>`: ein Byte je Fünfzigstelsekunde
+//! - `/pegel/<Video oder Stück der Tonspur>`: ein Byte je Fünfzigstelsekunde
 //! - `/titel/<Projekt>`: Titelbild eines Projekts, JPEG
 
 use crate::werkstatt::Werkstatt;
@@ -16,9 +16,7 @@ pub fn antworten(werkstatt: &Werkstatt, weg: &str) -> Response<Vec<u8>> {
     let teile: Vec<&str> = weg.trim_matches('/').split('/').collect();
     let ergebnis = match teile.as_slice() {
         ["bild", video, zeit, spielraum] => bild(werkstatt, video, zeit, spielraum),
-        ["pegel", video] => {
-            video.parse().ok().and_then(|v| werkstatt.mit_quelle(v, |q| werkstatt.speicher().pegel(q).ok())?)
-        }
+        ["pegel", id] => id.parse().ok().and_then(|id| werkstatt.pegel(id)?.ok()),
         ["titel", projekt] => projekt.parse().ok().and_then(|p| werkstatt.titelbild(p).ok()),
         _ => None,
     };

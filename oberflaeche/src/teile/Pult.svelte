@@ -5,6 +5,11 @@
   import Taste from "./Taste.svelte";
 
   let { projekt }: { projekt: Projektstand } = $props();
+  const WAS = {
+    clip: "Clip entfernen, das Original bleibt (⌫)",
+    ton: "Musik entfernen, die Datei bleibt (⌫)",
+    untertitel: "Untertitel entfernen (⌫)",
+  };
   const dauer = $derived.by(() => {
     const stand = z.lage.original ? z.video(z.lage.original)?.stand : undefined;
     return stand?.art === "bereit" ? stand.dauer : projekt.dauer;
@@ -16,7 +21,7 @@
     <span class="zeit zahl">{zeit(z.lage.zeit)}</span>
     <span class="leise zahl zusatz von">/ {zeit(dauer)}</span>
     <Taste icon="scissors" text="Teilen" titel="Am Abspielkopf teilen (S)" tut="teilen" />
-    <Taste icon="trash-can" text="Entfernen" titel="Clip entfernen, das Original bleibt (⌫)" tut="entfernen" />
+    <Taste icon="trash-can" text="Entfernen" titel={WAS[z.wahl?.art ?? "clip"]} tut="entfernen" />
   </div>
   <div class="reihe">
     <Taste icon="backward-step" titel="Zum vorigen Schnitt (↑)" tut="schnitt_zurueck" />

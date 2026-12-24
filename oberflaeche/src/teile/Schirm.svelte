@@ -7,8 +7,7 @@
   import type { Rahmen } from "../vertrag/Rahmen";
   import Taste from "./Taste.svelte";
 
-  const zuSehen = $derived(z.lage.original ?? z.unterDemKopf?.video);
-  const video = $derived(zuSehen ? z.video(zuSehen) : undefined);
+  const video = $derived(z.zuSehen ? z.video(z.zuSehen) : undefined);
   /** Die Form des Films gibt sein erstes Video vor. */
   const form = $derived.by(() => {
     const erstes = z.lage.original ?? z.projekt?.clips[0]?.video;
@@ -66,6 +65,9 @@
         <span>Vorschau entsteht <span class="zahl">{prozent(video.stand.kopie)}</span></span>
         <span>Schneiden geht schon.</span>
       </div>
+    {/if}
+    {#if z.jetzt.length}
+      <div class="textflaeche"><div class="untertitel">{z.jetzt.map((u) => u.text).join("\n")}</div></div>
     {/if}
   </div>
 </section>

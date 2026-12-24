@@ -70,7 +70,8 @@
               { wert: "h264", text: "H.264" },
               { wert: "hevc", text: "HEVC" },
             ]}
-            waehlen={(video) => setzen({ video })}
+            waehlen={(video) =>
+              setzen({ video, untertitel: video === "wie_quelle" && a.untertitel === "bild" ? "datei" : a.untertitel })}
           />
         </div>
         <div class="option">
@@ -106,14 +107,33 @@
         <div class="option">
           <span>Ton</span>
           <Schiene
+            titel="Gleich laut hebt leise Clips an und senkt laute"
             wahl={a.ton}
             werte={[
-              { wert: true, text: "Mit Ton" },
-              { wert: false, text: "Ohne" },
+              { wert: "original", text: "Original" },
+              { wert: "gleich_laut", text: "Gleich laut" },
+              { wert: "ohne", text: "Ohne" },
             ]}
             waehlen={(ton) => setzen({ ton })}
           />
         </div>
+        {#if projekt.filmzeilen.length}
+          <div class="option">
+            <span>Untertitel</span>
+            <Schiene
+              titel={a.video === "wie_quelle"
+                ? "Im Bild geht nur mit H.264 oder HEVC, weil dafür jedes Bild neu gerechnet wird"
+                : "Als eigene Datei oder fest im Bild"}
+              wahl={a.untertitel}
+              werte={[
+                { wert: "ohne", text: "Ohne" },
+                { wert: "datei", text: "SRT-Datei" },
+                { wert: "bild", text: "Im Bild", gesperrt: a.video === "wie_quelle" },
+              ]}
+              waehlen={(untertitel) => setzen({ untertitel })}
+            />
+          </div>
+        {/if}
       </div>
       <aside class="ergebnis">
         <div class="bild glas titelbild">

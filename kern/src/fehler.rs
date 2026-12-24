@@ -14,7 +14,7 @@ pub enum Fehler {
     ZielVorhanden(PathBuf),
     #[error("\"{}\" ist selbst eine Quelle dieses Projekts und darf nicht überschrieben werden.", .0.display())]
     ZielIstQuelle(PathBuf),
-    #[error("\"{}\" lässt sich nicht als Video lesen: {grund}", .pfad.display())]
+    #[error("\"{}\" lässt sich nicht lesen: {grund}", .pfad.display())]
     NichtLesbar { pfad: PathBuf, grund: String },
     #[error("Die Schnittliste ist leer. Es gibt nichts zu rendern.")]
     SchnittlisteLeer,
@@ -24,6 +24,12 @@ pub enum Fehler {
     ProjektZuNeu(u32),
     #[error("Das Projekt lässt sich nicht lesen: {0}")]
     ProjektKaputt(#[from] serde_json::Error),
+    #[error(
+        "Hier liegen keine Projekte der früheren Fassung. Gesucht wird die Datei cuttoffl.db, meist im Ordner data."
+    )]
+    KeineAltenProjekte,
+    #[error("Die alten Projekte lassen sich nicht lesen: {0}")]
+    AlteProjekte(#[from] rusqlite::Error),
     #[error("{programm} lässt sich nicht starten: {grund}")]
     ProgrammFehlt { programm: String, grund: String },
     #[error("{programm} hat mit einem Fehler aufgehört: {meldung}")]

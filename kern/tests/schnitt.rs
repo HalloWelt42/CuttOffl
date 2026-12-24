@@ -6,11 +6,15 @@ use cuttoffl_kern::fehler::Fehler;
 use cuttoffl_kern::plan::{planen, Plan};
 use cuttoffl_kern::programm::Werkzeuge;
 use cuttoffl_kern::quelle::Quelldatei;
+use cuttoffl_kern::rendern::untertiteldatei;
 use cuttoffl_kern::rendern::{quellen_lesen, rendern};
 use cuttoffl_kern::schnittliste::{Behaelter, Projekt, Qualitaet, Videoformat};
+use cuttoffl_kern::schnittliste::{Tonwahl, Untertitelwahl};
 use cuttoffl_kern::steuerung::Steuerung;
+use cuttoffl_kern::tonspur::{Tondatei, Tonstueck};
+use cuttoffl_kern::untertitel::{srt_lesen, Zeile};
 use cuttoffl_kern::zeit::Zeit;
-use hilfe::{werkzeuge, Pruefvideo, KNACK_ALLE};
+use hilfe::{malen, werkzeuge, Pruefvideo, KNACK_ALLE};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -84,7 +88,7 @@ impl Versuch {
         let (werkzeuge, steuerung) = (werkzeuge(), Steuerung::default());
         let quellen = quellen_lesen(&werkzeuge, &self.projekt, &steuerung).unwrap();
         let plan = planen(&self.projekt, &quellen).unwrap();
-        rendern(&werkzeuge, &self.projekt, &quellen, ziel, &steuerung).unwrap();
+        rendern(&werkzeuge, &self.projekt, &quellen, ziel, &malen, &steuerung).unwrap();
         self.bild_pruefen(ziel);
         plan
     }
@@ -184,7 +188,7 @@ fn scheitert_ein_weg_hilft_der_naechste() {
         let werkzeuge = Werkzeuge { ffmpeg: stolpernd.clone(), ..werkzeuge() };
         let ziel = ordner.join(format!("{name}.mp4"));
         let quellen = quellen_lesen(&werkzeuge, &versuch.projekt, &Steuerung::default()).unwrap();
-        rendern(&werkzeuge, &versuch.projekt, &quellen, &ziel, &Steuerung::default()).unwrap();
+        rendern(&werkzeuge, &versuch.projekt, &quellen, &ziel, &malen, &Steuerung::default()).unwrap();
         versuch.bild_pruefen(&ziel);
         versuch.ton_pruefen(&ziel);
     }
@@ -329,7 +333,7 @@ fn abbruch_beendet_ffmpeg_und_raeumt_auf() {
     let auftrag = schlange.einreihen("Abbruch", move |steuerung| {
         let werkzeuge = werkzeuge();
         let quellen = quellen_lesen(&werkzeuge, &projekt, steuerung)?;
-        rendern(&werkzeuge, &projekt, &quellen, &fuer_auftrag, steuerung)
+        rendern(&werkzeuge, &projekt, &quellen, &fuer_auftrag, &malen, steuerung)
     });
     let stand = || schlange.auftraege()[0].stand.clone();
     let laeuft = |s: &Stand| matches!(s, Stand::Laeuft { fortschritt: Some(f) } if f.anteil > 0.0);
@@ -358,7 +362,7 @@ fn vorhandene_dateien_und_quellen_bleiben_unberuehrt() {
     let versuch = Versuch::neu().clip(&quelle, 0..25);
     let (werkzeuge, steuerung) = (werkzeuge(), Steuerung::default());
     let quellen = quellen_lesen(&werkzeuge, &versuch.projekt, &steuerung).unwrap();
-    let ergebnis = rendern(&werkzeuge, &versuch.projekt, &quellen, &quelle, &steuerung);
+    let ergebnis = rendern(&werkzeuge, &versuch.projekt, &quellen, &quelle, &malen, &steuerung);
     assert!(matches!(ergebnis, Err(Fehler::ZielVorhanden(_))));
     assert_eq!(std::fs::read(&quelle).unwrap(), vorher);
 }
@@ -374,4 +378,230 @@ fn unlesbare_dateien_sagen_warum() {
     let ohne = Werkzeuge { ffmpeg: "gibt-es-nicht".into(), ffprobe: "gibt-es-nicht".into() };
     let fehler = Quelldatei::lesen(&ohne, &text, &Steuerung::default()).unwrap_err();
     assert!(matches!(fehler, Fehler::ProgrammFehlt { .. }));
+}
+
+fn sek(s: f64) -> Zeit {
+    Zeit::aus_sekunden(s)
+}
+
+/// Der Ton knackt alle zehn Bilder, also alle 0,4 Sekunden; jede Datei bringt denselben Knack an dieselbe Stelle.
+#[test]
+fn musik_liegt_auf_die_millisekunde_genau() {
+    let ordner = hilfe::ordner("musik");
+    let stumm = hilfe::erzeugen(&ordner, &Pruefvideo { ton: false, ..video("stumm.mp4", H264) });
+    let mit_ton = hilfe::erzeugen(&ordner, &video("mit_ton.mp4", H264));
+    let arten: [(&str, &[&str]); 5] = [
+        ("a.wav", &[]),
+        ("a.flac", &[]),
+        ("a.m4a", &["-c:a", "aac"]),
+        ("a.mp3", &["-c:a", "libmp3lame", "-q:a", "4"]),
+        ("a.opus", &["-c:a", "libopus"]),
+    ];
+    for (name, art) in arten {
+        let musik = hilfe::nur_ton(&mit_ton, name, art);
+        let datei = Tondatei::lesen(&werkzeuge(), &musik, &Steuerung::default()).unwrap();
+        assert!((datei.dauer.sekunden() - 12.0).abs() < 0.06, "{name} dauert {:?}", datei.dauer);
+        let mut versuch = Versuch::neu().clip(&stumm, 0..200);
+        // Ab 1,3 s im Film kommt die Datei ab 3,0 s; der erste Knack darin liegt bei 3,2 s.
+        let stueck = Tonstueck { von: sek(3.0), bis: sek(7.1), ..Tonstueck::neu(musik, sek(12.0), sek(1.3)) };
+        versuch.projekt.ton_einfuegen(stueck).unwrap();
+        let ziel = ordner.join(format!("{name}.mp4"));
+        versuch.rendern(&ziel);
+        let (ist, laenge) = hilfe::knacke(&ziel);
+        let soll: Vec<f64> = (0..10).map(|n| 1.5 + n as f64 * 0.4).collect();
+        assert_eq!(ist.len(), soll.len(), "{name}: {ist:?}");
+        assert!(ist.iter().zip(&soll).all(|(i, s)| (i - s).abs() < 0.003), "{name}: {ist:?}");
+        laenge_pruefen(&ziel, laenge, 8.0);
+        assert_eq!(hilfe::eintrag(&ziel, "a:0", "stream=channels"), "2");
+    }
+}
+
+#[test]
+fn musik_mischt_sich_unter_den_ton_und_endet_mit_dem_film() {
+    let ordner = hilfe::ordner("mischen");
+    let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
+    let musik = hilfe::nur_ton(&quelle, "a.wav", &[]);
+    let mut versuch = Versuch::neu().clip(&quelle, 0..100);
+    // Um 0,2 s versetzt: Die Knacke der Musik liegen genau zwischen denen des Videos.
+    versuch.projekt.ton_einfuegen(Tonstueck::neu(musik.clone(), sek(12.0), sek(0.2))).unwrap();
+    let ziel = ordner.join("beides.mp4");
+    versuch.rendern(&ziel);
+    let (ist, laenge) = hilfe::knacke(&ziel);
+    assert_eq!(ist.len(), 20, "{ist:?}");
+    assert!(ist.iter().enumerate().all(|(n, i)| (i - n as f64 * 0.2).abs() < 0.003), "{ist:?}");
+    laenge_pruefen(&ziel, laenge, 4.0);
+
+    versuch.projekt.videoton_aus = true;
+    let ziel = ordner.join("nur-musik.mp4");
+    versuch.rendern(&ziel);
+    assert_eq!(hilfe::knacke(&ziel).0.len(), 10);
+
+    // Ausgeblendet wird zum Ende des Films hin, nicht zum Ende der Datei.
+    let id = versuch.projekt.tonspur[0].id;
+    versuch.projekt.ton_aendern(id, |t| (t.einblenden, t.ausblenden) = (sek(2.0), sek(1.8))).unwrap();
+    let ziel = ordner.join("geblendet.mp4");
+    versuch.rendern(&ziel);
+    let spitzen = hilfe::spitzen(&ziel, 0.2, 0.4);
+    let soll = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 0.78, 0.56, 0.33, 0.11];
+    for (n, (ist, soll)) in spitzen.iter().zip(soll).enumerate() {
+        assert!((ist / 0.8 - soll).abs() < 0.08, "Knack {n}: {ist} statt {}", soll * 0.8);
+    }
+
+    versuch.projekt.tonspur.clear();
+    let ziel = ordner.join("still.mp4");
+    versuch.rendern(&ziel);
+    assert_eq!(hilfe::eintrag(&ziel, "a:0", "stream=codec_name"), "", "Ohne Ton keine Tonspur");
+}
+
+#[test]
+fn mono_bleibt_in_stereo_so_laut_wie_es_ist() {
+    let ordner = hilfe::ordner("mono");
+    let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
+    let mono = hilfe::umpacken(&quelle, "mono.mp4", &[], &["-c:v", "copy", "-c:a", "aac", "-ac", "1"]);
+    let musik = hilfe::nur_ton(&quelle, "mono.wav", &["-ac", "1"]);
+    let mut versuch = Versuch::neu().clip(&mono, 0..100);
+    let pruefen = |versuch: &Versuch, name: &str, von: &Path| {
+        let ziel = ordner.join(name);
+        versuch.rendern(&ziel);
+        assert_eq!(hilfe::eintrag(&ziel, "a:0", "stream=channels"), "2");
+        let (ist, soll) = (hilfe::spitzen(&ziel, 0.4, 0.4)[0], hilfe::spitzen(von, 0.4, 0.4)[0]);
+        assert!((ist / soll - 1.0).abs() < 0.1, "{name}: {ist} statt {soll}");
+    };
+    versuch.projekt.ton_einfuegen(Tonstueck::neu(musik.clone(), sek(12.0), sek(0.0))).unwrap();
+    versuch.projekt.videoton_aus = true;
+    pruefen(&versuch, "musik.mp4", &musik);
+    // Auch der Ton des Videos: Er wird mit einer stummen Musik zusammen zu Stereo.
+    versuch.projekt.videoton_aus = false;
+    versuch.projekt.tonspur[0].lautstaerke = 0;
+    pruefen(&versuch, "video.mp4", &mono);
+}
+
+#[test]
+fn gleich_laut_hebt_leises_an_und_verschiebt_nichts() {
+    let ordner = hilfe::ordner("gleich_laut");
+    let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
+    let leise = hilfe::rauschen(&ordner, "leise.wav", 12.0, 0.02);
+    let mut versuch = Versuch::neu().clip(&quelle, 0..300);
+    versuch.projekt.videoton_aus = true;
+    versuch.projekt.ton_einfuegen(Tonstueck::neu(leise, sek(12.0), sek(0.0))).unwrap();
+    let laut = |versuch: &Versuch, name: &str| {
+        let ziel = ordner.join(name);
+        versuch.rendern(&ziel);
+        laenge_pruefen(&ziel, hilfe::knacke(&ziel).1, 12.0);
+        hilfe::lautheit(&ziel)
+    };
+    let vorher = laut(&versuch, "original.mp4");
+    versuch.projekt.ausgabe.ton = Tonwahl::GleichLaut;
+    let nachher = laut(&versuch, "gleich.mp4");
+    assert!(vorher < -25.0 && (nachher + 16.0).abs() < 1.5, "vorher {vorher}, nachher {nachher} LUFS");
+}
+
+fn zeile(von: f64, bis: f64, text: &str) -> Zeile {
+    Zeile { von: sek(von), bis: sek(bis), text: text.into() }
+}
+
+#[test]
+fn untertitel_liegen_als_datei_neben_dem_film() {
+    let ordner = hilfe::ordner("srt");
+    let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
+    let mut versuch = Versuch::neu().clip(&quelle, 100..200).clip(&quelle, 0..50);
+    let id = versuch.projekt.quellen[0].id;
+    versuch.projekt.untertitel_ersetzen(id, vec![zeile(0.5, 1.5, "Anfang"), zeile(5.0, 9.0, "Größe")]);
+    let ziel = ordner.join("Mein Film.mp4");
+    versuch.rendern(&ziel);
+    let srt = std::fs::read(untertiteldatei(&ziel)).unwrap();
+    assert_eq!(srt_lesen(&srt), [zeile(1.0, 4.0, "Größe"), zeile(4.5, 5.5, "Anfang")]);
+
+    // Liegt dort schon etwas, bleibt es, und es entsteht auch kein Film.
+    std::fs::remove_file(&ziel).unwrap();
+    let quellen = quellen_lesen(&werkzeuge(), &versuch.projekt, &Steuerung::default()).unwrap();
+    let ergebnis = rendern(&werkzeuge(), &versuch.projekt, &quellen, &ziel, &malen, &Steuerung::default());
+    assert!(matches!(ergebnis, Err(Fehler::ZielVorhanden(p)) if p == untertiteldatei(&ziel)) && !ziel.exists());
+
+    versuch.projekt.ausgabe.untertitel = Untertitelwahl::Ohne;
+    let ohne = ordner.join("ohne.mp4");
+    versuch.rendern(&ohne);
+    assert!(!untertiteldatei(&ohne).exists());
+}
+
+/// Der Prüfmaler färbt die untere Bildhälfte je nach Text; gemessen wird, welches Bild welchen Text trägt.
+#[test]
+fn untertitel_im_bild_wechseln_auf_das_bild_genau() {
+    let ordner = hilfe::ordner("im_bild");
+    // In HDR ist Weiß auf drei Viertel gedämpft.
+    for (name, art, weiss) in [("h264", H264, 1.0), ("voll", H264_VOLL, 1.0), ("hevc10", HEVC_10, 0.75)] {
+        let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", art));
+        let mut versuch = Versuch::neu().clip(&quelle, 40..140).clip(&quelle, 200..260);
+        let id = versuch.projekt.quellen[0].id;
+        // Bilder 50 bis 74 und 75 bis 99 des Videos, dazu 210 bis 219
+        let texte = vec![zeile(2.0, 3.0, "2"), zeile(3.0, 4.0, "3"), zeile(8.41, 8.79, "1")];
+        versuch.projekt.untertitel_ersetzen(id, texte);
+        versuch.projekt.ausgabe.untertitel = Untertitelwahl::Bild;
+        let ziel = ordner.join(format!("{name}.mp4"));
+        let plan = versuch.rendern(&ziel);
+        assert!(plan.grund.unwrap().contains("Untertitel"));
+        versuch.ton_pruefen(&ziel);
+        let mut soll = vec![0; 160];
+        soll[10..35].fill(2);
+        soll[35..60].fill(3);
+        soll[110..120].fill(1);
+        assert_eq!(hilfe::texte_im_bild(&ziel, weiss), soll, "{name}");
+        std::fs::remove_file(&quelle).unwrap();
+    }
+}
+
+#[test]
+fn untertitel_im_bild_bei_hochformat() {
+    let ordner = hilfe::ordner("im_bild_hoch");
+    let quer = hilfe::erzeugen(&ordner, &video("quer.mp4", H264));
+    let quelle = hilfe::umpacken(&quer, "hoch.mov", &["-display_rotation", "-90"], &[]);
+    let mut projekt = Projekt::default();
+    let id = projekt.quelle_aufnehmen(&quelle);
+    projekt.anhaengen(id, sek(0.0), sek(2.0)).unwrap();
+    projekt.untertitel_ersetzen(id, vec![zeile(1.0, 1.4, "3")]);
+    projekt.ausgabe.untertitel = Untertitelwahl::Bild;
+    let quellen = quellen_lesen(&werkzeuge(), &projekt, &Steuerung::default()).unwrap();
+    let ziel = ordner.join("fertig.mp4");
+    rendern(&werkzeuge(), &projekt, &quellen, &ziel, &malen, &Steuerung::default()).unwrap();
+    assert_eq!(hilfe::eintrag(&ziel, "v:0", "stream=width,height"), "192,320");
+    let texte = hilfe::texte_im_bild(&ziel, 1.0);
+    assert_eq!((texte.len(), &texte[24..36]), (50, &[0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0][..]));
+}
+
+/// Bildschirmaufnahmen halten ein Bild oft lange. Wechselt währenddessen der Text, muss das Bild zweimal vorkommen.
+#[test]
+fn untertitel_im_bild_wechseln_auch_im_standbild() {
+    const STANDBILDER: &[&str] = &[
+        "-vf",
+        "setpts=N*2/TB",
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        "1/600",
+        "-c:v",
+        "libx264",
+        "-g",
+        "3",
+        "-pix_fmt",
+        "yuv420p",
+    ];
+    let ordner = hilfe::ordner("im_bild_still");
+    let quelle = hilfe::erzeugen(&ordner, &Pruefvideo { bilder: 6, ton: false, ..video("quelle.mp4", STANDBILDER) });
+    let mut projekt = Projekt::default();
+    let id = projekt.quelle_aufnehmen(&quelle);
+    projekt.anhaengen(id, sek(1.0), sek(9.0)).unwrap();
+    projekt.untertitel_ersetzen(id, vec![zeile(2.5, 3.0, "1"), zeile(3.95, 6.7, "2")]);
+    projekt.ausgabe.untertitel = Untertitelwahl::Bild;
+    let quellen = quellen_lesen(&werkzeuge(), &projekt, &Steuerung::default()).unwrap();
+    let ziel = ordner.join("fertig.mp4");
+    rendern(&werkzeuge(), &projekt, &quellen, &ziel, &malen, &Steuerung::default()).unwrap();
+    let zeiten = hilfe::bildzeiten(&ziel);
+    let gesehen: Vec<(usize, i64, usize)> = hilfe::bildnummern(&ziel)
+        .into_iter()
+        .zip(&zeiten)
+        .zip(hilfe::texte_im_bild(&ziel, 1.0))
+        .map(|((bild, zeit), text)| (bild, (zeit * 100.0).round() as i64, text))
+        .collect();
+    let soll = [(0, 0, 0), (1, 100, 0), (1, 150, 1), (1, 200, 0), (2, 300, 2), (3, 500, 2), (3, 570, 0), (4, 700, 0)];
+    assert_eq!(gesehen, soll);
 }

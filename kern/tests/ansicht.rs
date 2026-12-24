@@ -2,12 +2,17 @@
 
 mod hilfe;
 
-use cuttoffl_kern::ansicht::{einzelbild, pegel, spielt_der_mac, vorschaukopie, PEGEL_JE_SEKUNDE};
+use cuttoffl_kern::ansicht::{
+    einzelbild, pegel, spielt_der_mac, spielt_der_mac_ton, tonkopie, vorschaukopie, PEGEL_JE_SEKUNDE,
+};
 use cuttoffl_kern::quelle::Quelldatei;
 use cuttoffl_kern::schnittliste::Projekt;
+use cuttoffl_kern::sprache::erkennen;
 use cuttoffl_kern::steuerung::Steuerung;
+use cuttoffl_kern::tonspur::Tondatei;
+use cuttoffl_kern::untertitel::Wort;
 use cuttoffl_kern::zeit::Zeit;
-use hilfe::{bildnummern, erzeugen, knacke, ordner, werkzeuge, Pruefvideo, HOEHE};
+use hilfe::{bildnummern, erzeugen, knacke, nur_ton, ordner, werkzeuge, Pruefvideo, HOEHE};
 use std::path::Path;
 
 const H264: &[&str] = &["-c:v", "libx264", "-g", "40", "-bf", "2", "-pix_fmt", "yuv420p"];
@@ -56,7 +61,7 @@ fn schnell_lesbar_bleibt_im_spielraum() {
 fn pegel_knackt_an_der_richtigen_stelle() {
     let ordner = ordner("ansicht-pegel");
     let quelle = lesen(&erzeugen(&ordner, &video("a.mp4", H264)));
-    let werte = pegel(&werkzeuge(), &quelle, &Steuerung::default()).unwrap();
+    let werte = pegel(&werkzeuge(), &quelle.tonort().unwrap(), &Steuerung::default()).unwrap();
     assert!(werte.len().abs_diff(4 * PEGEL_JE_SEKUNDE) <= 2, "{}", werte.len());
     // Alle zehn Bilder ein Knacken, also alle 0,4 s
     let laut: Vec<usize> = (0..werte.len()).filter(|i| werte[*i] > 80).collect();
@@ -118,9 +123,49 @@ fn lautstaerke_je_clip_verschiebt_nichts() {
     let w = werkzeuge();
     let quellen = cuttoffl_kern::rendern::quellen_lesen(&w, &projekt, &Steuerung::default()).unwrap();
     let ziel = ordner.join("film.mp4");
-    cuttoffl_kern::rendern::rendern(&w, &projekt, &quellen, &ziel, &Steuerung::default()).unwrap();
+    cuttoffl_kern::rendern::rendern(&w, &projekt, &quellen, &ziel, &hilfe::malen, &Steuerung::default()).unwrap();
     let (stellen, _) = knacke(&ziel);
     let soll = [0.0, 0.4, 0.8, 1.2, 2.4, 2.8, 3.2, 3.6];
     assert_eq!(stellen.len(), soll.len(), "{stellen:?}");
     assert!(stellen.iter().zip(soll).all(|(a, b)| (a - b).abs() < 0.006), "{stellen:?}");
+}
+
+#[test]
+fn tonkopie_sitzt_auf_die_millisekunde() {
+    let ordner = ordner("ansicht-tonkopie");
+    let film = erzeugen(&ordner, &video("a.mp4", H264));
+    let mp3 = nur_ton(&film, "a.mp3", &["-c:a", "libmp3lame"]);
+    let ton = Tondatei::lesen(&werkzeuge(), &mp3, &Steuerung::default()).unwrap();
+    assert!(!spielt_der_mac_ton(&ton));
+    let kopie = ordner.join("kopie.m4a");
+    tonkopie(&werkzeuge(), &ton, &kopie, &Steuerung::default()).unwrap();
+    assert!(spielt_der_mac_ton(&Tondatei::lesen(&werkzeuge(), &kopie, &Steuerung::default()).unwrap()));
+    let (soll, ist) = (knacke(&film).0, knacke(&kopie).0);
+    assert_eq!(soll.len(), ist.len());
+    assert!(soll.iter().zip(&ist).all(|(a, b)| (a - b).abs() < 0.001), "{soll:?} und {ist:?}");
+}
+
+#[test]
+fn erkannte_woerter_stehen_an_ihrer_stelle_im_ton() {
+    let ordner = ordner("ansicht-sprache");
+    // 11 Minuten Rauschen mit Pausen: drei Abschnitte
+    let ton = ordner.join("lang.wav");
+    let laut = "aevalsrc='if(lt(mod(t,50),48),0.3*sin(880*PI*t),0)':d=660:s=16000";
+    let mut befehl = std::process::Command::new(werkzeuge().ffmpeg);
+    assert!(befehl.args(["-v", "error", "-y", "-f", "lavfi", "-i", laut]).arg(&ton).status().unwrap().success());
+    let ton = Tondatei::lesen(&werkzeuge(), &ton, &Steuerung::default()).unwrap();
+    let laengen = std::cell::RefCell::new(Vec::new());
+    let erkenner = |wav: &[u8]| {
+        laengen.borrow_mut().push((wav.len() - 44) as f64 / 32_000.0);
+        Ok(vec![Wort { text: "Hallo.".into(), von: 1.0, bis: 2.0 }])
+    };
+    let zeilen = erkennen(&werkzeuge(), &ton.tonort(), ton.dauer, &erkenner, &Steuerung::default()).unwrap();
+    let laengen = laengen.into_inner();
+    assert_eq!(laengen.len(), 3);
+    assert!((laengen.iter().sum::<f64>() - 660.0).abs() < 0.01);
+    let ende = laengen[0] % 50.0;
+    assert!((48.0..50.0).contains(&ende), "getrennt wird in der Pause, war bei {ende}");
+    let beginne: Vec<f64> = zeilen.iter().map(|z| z.von.sekunden()).collect();
+    let soll = [1.0, 1.0 + laengen[0], 1.0 + laengen[0] + laengen[1]];
+    assert!(beginne.iter().zip(soll).all(|(a, b)| (a - b).abs() < 0.001), "{beginne:?} statt {soll:?}");
 }

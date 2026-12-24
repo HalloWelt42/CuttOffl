@@ -18,6 +18,12 @@ pub struct Projektstand {
     pub clips: Vec<Clipstand>,
     #[ts(type = "number")]
     pub dauer: i64,
+    /// Zeilen aller Videos in deren Zeiten, je Video geordnet
+    pub untertitel: Vec<Untertitelstand>,
+    /// Wo sie im Film stehen, nach ihrem Platz geordnet
+    pub filmzeilen: Vec<Filmzeilenstand>,
+    pub tonspur: Vec<Tonstand>,
+    pub videoton_aus: bool,
     pub ausgabe: Ausgabe,
     pub zurueck: bool,
     pub vor: bool,
@@ -85,6 +91,125 @@ pub struct Clipstand {
     /// Unverändert übernommene Stellen, in Zeiten des Videos
     #[ts(type = "[number, number][]")]
     pub kopiert: Vec<(i64, i64)>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Untertitelstand {
+    pub id: Uuid,
+    pub video: Uuid,
+    #[ts(type = "number")]
+    pub von: i64,
+    #[ts(type = "number")]
+    pub bis: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Filmzeilenstand {
+    pub untertitel: Uuid,
+    pub clip: Uuid,
+    #[ts(type = "number")]
+    pub von: i64,
+    #[ts(type = "number")]
+    pub bis: i64,
+}
+
+/// Ein Stück der Tonspur
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Tonstand {
+    pub id: Uuid,
+    pub name: String,
+    pub pfad: PathBuf,
+    /// Platz im Film
+    #[ts(type = "number")]
+    pub ab: i64,
+    /// Welcher Teil der Datei
+    #[ts(type = "number")]
+    pub von: i64,
+    #[ts(type = "number")]
+    pub bis: i64,
+    pub lautstaerke: u16,
+    #[ts(type = "number")]
+    pub einblenden: i64,
+    #[ts(type = "number")]
+    pub ausblenden: i64,
+    pub stand: Tondateistand,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "art", rename_all = "snake_case")]
+#[ts(export)]
+pub enum Tondateistand {
+    Liest,
+    Bereit,
+    Fehlt,
+    Fehler { meldung: String },
+}
+
+/// Was sich an einem Stück der Tonspur ändern soll; was fehlt, bleibt.
+#[derive(Debug, Clone, Copy, Default, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, optional_fields)]
+pub struct Tonwerte {
+    #[ts(type = "number", optional)]
+    pub ab: Option<i64>,
+    #[ts(type = "number", optional)]
+    pub von: Option<i64>,
+    #[ts(type = "number", optional)]
+    pub bis: Option<i64>,
+    pub lautstaerke: Option<u16>,
+    #[ts(type = "number", optional)]
+    pub einblenden: Option<i64>,
+    #[ts(type = "number", optional)]
+    pub ausblenden: Option<i64>,
+}
+
+/// Eine Spracherkennung, die wartet oder läuft
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Erkennung {
+    pub id: Uuid,
+    pub video: Uuid,
+    pub titel: String,
+    /// 0 bis 1; nichts, solange sie wartet
+    pub anteil: Option<f32>,
+}
+
+/// Der Dienst, der Gesprochenes erkennt
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Erkennungsdienst {
+    pub adresse: String,
+    /// Kennung des gewählten Modells
+    pub modell: String,
+    /// Was er anbietet; leer, wenn er nicht antwortet
+    pub modelle: Vec<Modell>,
+    /// Warum er gerade nicht geht
+    pub grund: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Modell {
+    pub kennung: String,
+    pub name: String,
+}
+
+/// Ein Projekt der früheren Fassung, bevor es übernommen wird
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Altprojektstand {
+    pub id: Uuid,
+    pub name: String,
+    #[ts(type = "number")]
+    pub dauer: i64,
+    pub clips: usize,
+    /// Schon übernommen; es wird nicht überschrieben.
+    pub schon_da: bool,
+    pub hinweise: Vec<String>,
 }
 
 /// Wo die Vorschau steht.
@@ -201,4 +326,7 @@ pub struct Anfang {
     pub projekt: Option<Projektstand>,
     pub exporte: Exporte,
     pub lage: Lage,
+    /// Ein Erkennungsdienst ist eingerichtet
+    pub erkennt: bool,
+    pub erkennungen: Vec<Erkennung>,
 }

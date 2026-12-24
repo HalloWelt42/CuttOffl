@@ -1,9 +1,12 @@
 //! Was die Oberfläche aufrufen kann. Jeder Befehl gibt nur weiter; Antworten auf Änderungen kommen als Ereignis.
 
 use crate::mac;
-use crate::vertrag::{Anfang, Einstellungen, Projekteintrag, Rahmen, Sprung};
+use crate::untertitel::ENDUNGEN;
+use crate::vertrag::{
+    Altprojektstand, Anfang, Einstellungen, Erkennungsdienst, Projekteintrag, Rahmen, Sprung, Tonwerte,
+};
 use crate::vorschau::Vorschau;
-use crate::werkstatt::Werkstatt;
+use crate::werkstatt::{Werkstatt, MUSIK};
 use cuttoffl_kern::fehler::{Ergebnis, Fehler};
 use cuttoffl_kern::schnittliste::Ausgabe;
 use cuttoffl_kern::zeit::Zeit;
@@ -55,9 +58,12 @@ pub fn projekt_entfernen(w: W, id: Uuid) -> Antwort<()> {
     klartext(w.projekt_entfernen(id))
 }
 
-#[tauri::command(async)]
-pub fn videos_waehlen(app: AppHandle, mehrere: bool) -> Vec<PathBuf> {
-    let dialog = app.dialog().file().add_filter("Videos", VIDEOS);
+fn waehlen(app: &AppHandle, art: &str, endungen: &[&str], mehrere: bool) -> Vec<PathBuf> {
+    #[cfg(feature = "pruefstand")]
+    if let Some(pfade) = crate::pruefstand::gewaehlt() {
+        return pfade;
+    }
+    let dialog = app.dialog().file().add_filter(art, endungen);
     let gewaehlt = if mehrere {
         dialog.blocking_pick_files().unwrap_or_default()
     } else {
@@ -67,13 +73,38 @@ pub fn videos_waehlen(app: AppHandle, mehrere: bool) -> Vec<PathBuf> {
 }
 
 #[tauri::command(async)]
+pub fn videos_waehlen(app: AppHandle, mehrere: bool) -> Vec<PathBuf> {
+    waehlen(&app, "Videos", VIDEOS, mehrere)
+}
+
+/// Auch der Ton eines Videos taugt als Musik.
+#[tauri::command(async)]
+pub fn musik_waehlen(app: AppHandle, mehrere: bool) -> Vec<PathBuf> {
+    waehlen(&app, "Musik", &[MUSIK, VIDEOS].concat(), mehrere)
+}
+
+#[tauri::command(async)]
+pub fn untertitel_waehlen(app: AppHandle) -> Vec<PathBuf> {
+    waehlen(&app, "Untertitel", ENDUNGEN, false)
+}
+
+#[tauri::command(async)]
 pub fn ordner_waehlen(app: AppHandle, ab: Option<PathBuf>) -> Option<PathBuf> {
+    #[cfg(feature = "pruefstand")]
+    if let Some(pfade) = crate::pruefstand::gewaehlt() {
+        return pfade.into_iter().next();
+    }
     let dialog = app.dialog().file();
     let dialog = match ab {
         Some(ab) => dialog.set_directory(ab),
         None => dialog,
     };
     dialog.blocking_pick_folder()?.into_path().ok()
+}
+
+#[tauri::command(async)]
+pub fn dateien_aufnehmen(w: W, pfade: Vec<PathBuf>) -> Antwort<()> {
+    klartext(w.dateien_aufnehmen(pfade))
 }
 
 #[tauri::command(async)]
@@ -198,6 +229,101 @@ pub fn clip_entfernen(w: W, id: Uuid) -> Antwort<()> {
 #[tauri::command(async)]
 pub fn clip_lautstaerke(w: W, id: Uuid, prozent: u16, zug: String) -> Antwort<()> {
     klartext(w.nebenbei(|o| o.verlauf.ziehen(zug, |p| p.lautstaerke(id, prozent))))
+}
+
+#[tauri::command(async)]
+pub fn musik_aufnehmen(w: W, pfade: Vec<PathBuf>) -> Antwort<Vec<Uuid>> {
+    klartext(w.musik_aufnehmen(pfade))
+}
+
+#[tauri::command(async)]
+pub fn ton_aendern(w: W, id: Uuid, werte: Tonwerte, zug: String) -> Antwort<()> {
+    klartext(w.ton_aendern(id, werte, zug))
+}
+
+/// Teilt ein Stück der Tonspur am Abspielkopf; der hintere Teil ist danach ein neues Stück.
+#[tauri::command(async)]
+pub fn ton_teilen(w: W, id: Uuid) -> Antwort<Uuid> {
+    klartext(w.nebenbei(|o| {
+        let bei = o.filmzeit();
+        o.verlauf.aendern(|p| p.ton_teilen(id, bei))
+    }))
+}
+
+#[tauri::command(async)]
+pub fn ton_entfernen(w: W, id: Uuid) -> Antwort<()> {
+    klartext(w.nebenbei(|o| o.verlauf.aendern(|p| p.ton_entfernen(id))))
+}
+
+#[tauri::command(async)]
+pub fn ton_zuordnen(w: W, id: Uuid, pfad: PathBuf) -> Antwort<()> {
+    klartext(w.ton_zuordnen(id, &pfad))
+}
+
+/// Schaltet den Ton aller Videos aus oder wieder an; die Tonspur bleibt zu hören.
+#[tauri::command(async)]
+pub fn videoton(w: W, an: bool) -> Antwort<()> {
+    klartext(w.nebenbei(|o| {
+        o.verlauf.aendern(|p| {
+            p.videoton_aus = !an;
+            Ok(())
+        })
+    }))
+}
+
+#[tauri::command(async)]
+pub fn untertitel_laden(w: W, pfad: PathBuf, video: Option<Uuid>) -> Antwort<()> {
+    klartext(w.untertitel_laden(&pfad, video))
+}
+
+#[tauri::command(async)]
+pub fn untertitel_neu(w: W) -> Antwort<Uuid> {
+    klartext(w.untertitel_neu())
+}
+
+#[tauri::command(async)]
+pub fn untertitel_text(w: W, id: Uuid, text: String) -> Antwort<()> {
+    klartext(w.untertitel_text(id, &text))
+}
+
+#[tauri::command(async)]
+pub fn untertitel_zeiten(w: W, id: Uuid, von: Option<i64>, bis: Option<i64>, zug: String) -> Antwort<()> {
+    klartext(w.untertitel_zeiten(id, von, bis, zug))
+}
+
+#[tauri::command(async)]
+pub fn untertitel_entfernen(w: W, id: Uuid) -> Antwort<()> {
+    klartext(w.untertitel_entfernen(id))
+}
+
+#[tauri::command(async)]
+pub fn untertitel_erkennen(w: W, video: Uuid) -> Antwort<()> {
+    klartext(w.erkennen(video))
+}
+
+#[tauri::command(async)]
+pub fn erkennung_abbrechen(w: W, id: Uuid) {
+    w.erkennung_abbrechen(id);
+}
+
+#[tauri::command(async)]
+pub fn erkennungsdienst(w: W) -> Option<Erkennungsdienst> {
+    w.0.leitstelle.stand()
+}
+
+#[tauri::command(async)]
+pub fn erkennungsmodell(w: W, modell: String) -> Antwort<()> {
+    klartext(w.0.leitstelle.modell_setzen(modell))
+}
+
+#[tauri::command(async)]
+pub fn altprojekte(w: W, ordner: PathBuf) -> Antwort<Vec<Altprojektstand>> {
+    klartext(w.altprojekte(&ordner))
+}
+
+#[tauri::command(async)]
+pub fn altprojekte_uebernehmen(w: W, ordner: PathBuf, auswahl: Vec<Uuid>) -> Antwort<()> {
+    klartext(w.altprojekte_uebernehmen(&ordner, &auswahl))
 }
 
 #[tauri::command(async)]

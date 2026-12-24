@@ -52,6 +52,12 @@ impl Zeitbasis {
         Zeit(self.umrechnen(ticks, 1_000_000))
     }
 
+    /// Der letzte Tick, der nicht nach dieser Zeit liegt
+    pub fn ticks(self, zeit: Zeit) -> i64 {
+        let oben = zeit.0 as i128 * self.nenner as i128;
+        oben.div_euclid(self.zaehler as i128 * 1_000_000) as i64
+    }
+
     /// Ticks dieser Basis in Ticks zu je `1 / ziel` Sekunden, kaufmännisch gerundet.
     pub fn umrechnen(self, ticks: i64, ziel: i64) -> i64 {
         let oben = ticks as i128 * self.zaehler as i128 * ziel as i128;

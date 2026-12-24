@@ -1,9 +1,11 @@
 //! Rechnet aus Schnittliste und Quellen aus, was beim Rendern geschieht. Hier läuft kein Programm; der Plan lässt sich
 //! deshalb auch vorab zeigen: was kopiert wird, was neu gerechnet wird und warum.
 
+use crate::einbrennen::an_texten_teilen;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::quelle::{Bildformat, Quelldatei, STANDBILD};
-use crate::schnittliste::{Ausgabe, Clip, Projekt, Videoformat};
+use crate::schnittliste::{Ausgabe, Clip, Projekt, Untertitelwahl, Videoformat};
+use crate::untertitel::{self, Zeile};
 use crate::zeit::Zeit;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -91,6 +93,10 @@ pub enum Ziel {
 pub struct Plan {
     pub abschnitte: Vec<Abschnitt>,
     pub ton: Vec<Tonteil>,
+    /// Der Ton der Videos schweigt.
+    pub videoton_aus: bool,
+    /// Untertitel, die fest ins Bild kommen, in Zeit des Films
+    pub texte: Vec<Zeile>,
     pub stuecke: Vec<Stueck>,
     pub ziel: Ziel,
     pub codec: Codec,
@@ -191,7 +197,17 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
     let benutzt = benutzte(&abschnitte, quellen)?;
     let erstes = &benutzt[0].bild;
     let wie_quelle = projekt.ausgabe.video == Videoformat::WieQuelle && projekt.ausgabe.hoehe.is_none();
-    let grund = if wie_quelle { warum_neu_rechnen(&benutzt) } else { None };
+    let texte = if projekt.ausgabe.untertitel == Untertitelwahl::Bild {
+        let zeilen = untertitel::im_film(&projekt.clips, &projekt.untertitel);
+        untertitel::anzeige(zeilen.iter().map(|z| &z.zeile))
+    } else {
+        Vec::new()
+    };
+    let grund = match wie_quelle {
+        true if !texte.is_empty() => Some("Die Untertitel kommen fest ins Bild.".into()),
+        true => warum_neu_rechnen(&benutzt),
+        false => None,
+    };
     let kopieren = wie_quelle && grund.is_none();
 
     let codec = match projekt.ausgabe.video {
@@ -217,9 +233,32 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
     if benutzt.iter().any(|q| q.bild.hdr()) && benutzt.iter().any(|q| !q.bild.hdr()) {
         hinweise.push("Das Projekt mischt Videos mit und ohne HDR. Farben und Helligkeit können springen.".into());
     }
+    if !texte.is_empty() {
+        let mut ab = Zeit::NULL;
+        let mut geteilt = Vec::with_capacity(abschnitte.len());
+        for a in abschnitte {
+            let quelle = &quellen[&a.quelle];
+            let dauer = quelle.verzeichnis.zeitbasis.zeit(a.bis - a.von);
+            geteilt.extend(an_texten_teilen(a, quelle, ab, &texte));
+            ab = ab + dauer;
+        }
+        abschnitte = geteilt;
+    }
     let stuecke = abschnitte.iter().flat_map(|a| zerlegen(a, &quellen[&a.quelle], kopieren)).collect();
     let ziel = if kopieren { Ziel::WieQuelle(erstes.clone()) } else { zielgroesse(erstes, &projekt.ausgabe) };
-    Ok(Plan { takt: takt(&benutzt), abschnitte, ton, stuecke, ziel, codec, farbtiefe, grund, hinweise })
+    Ok(Plan {
+        takt: takt(&benutzt),
+        abschnitte,
+        ton,
+        videoton_aus: projekt.videoton_aus,
+        texte,
+        stuecke,
+        ziel,
+        codec,
+        farbtiefe,
+        grund,
+        hinweise,
+    })
 }
 
 fn quelle(quellen: &Quellen, id: Uuid) -> Ergebnis<&Quelldatei> {
@@ -240,11 +279,7 @@ fn benutzte<'a>(abschnitte: &[Abschnitt], quellen: &'a Quellen) -> Ergebnis<Vec<
 pub fn abschnitt(clip: &Clip, quelle: &Quelldatei) -> Option<Abschnitt> {
     let v = &quelle.verzeichnis;
     let mut bilder = v.bereich(quelle.nullpunkt, clip.von, clip.bis);
-    let ticks = |zeit: Zeit| {
-        let basis = v.zeitbasis;
-        let oben = (zeit + quelle.nullpunkt).0 as i128 * basis.nenner as i128;
-        (oben / (basis.zaehler as i128 * 1_000_000)) as i64
-    };
+    let ticks = |zeit: Zeit| v.zeitbasis.ticks(zeit + quelle.nullpunkt);
     let ende_datei = quelle.dauer();
     if clip.von >= ende_datei {
         return None;

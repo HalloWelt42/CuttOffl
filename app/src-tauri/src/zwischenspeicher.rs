@@ -7,7 +7,10 @@ use cuttoffl_kern::fehler::{Ergebnis, Fehler};
 use cuttoffl_kern::programm::Werkzeuge;
 use cuttoffl_kern::quelle::Quelldatei;
 use cuttoffl_kern::steuerung::Steuerung;
+use cuttoffl_kern::tonspur::{Tondatei, Tonort};
 use cuttoffl_kern::zeit::Zeit;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 use uuid::Uuid;
@@ -44,13 +47,36 @@ impl Zwischenspeicher {
 
     /// Liest eine Quelle; beim zweiten Mal kommt das Verzeichnis aus dem Zwischenspeicher.
     pub fn quelle(&self, pfad: &Path, steuerung: &Steuerung) -> Ergebnis<Quelldatei> {
-        let datei = self.platz(pfad, "verzeichnis.json")?;
+        self.angaben(pfad, "verzeichnis.json", || Quelldatei::lesen(&self.werkzeuge, pfad, steuerung))
+    }
+
+    fn angaben<T: Serialize + DeserializeOwned>(
+        &self,
+        pfad: &Path,
+        was: &str,
+        lesen: impl FnOnce() -> Ergebnis<T>,
+    ) -> Ergebnis<T> {
+        let datei = self.platz(pfad, was)?;
         if let Some(bekannt) = std::fs::read(&datei).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             return Ok(bekannt);
         }
-        let quelle = Quelldatei::lesen(&self.werkzeuge, pfad, steuerung)?;
-        schreiben(&datei, &serde_json::to_vec(&quelle)?)?;
-        Ok(quelle)
+        let neu = lesen()?;
+        schreiben(&datei, &serde_json::to_vec(&neu)?)?;
+        Ok(neu)
+    }
+
+    /// Liest eine Datei der Tonspur und sorgt dafür, dass der Mac sie genau abspielen kann.
+    pub fn ton(&self, pfad: &Path) -> Ergebnis<(Tondatei, PathBuf)> {
+        let steuerung = Steuerung::default();
+        let ton = self.angaben(pfad, "ton.json", || Tondatei::lesen(&self.werkzeuge, pfad, &steuerung))?;
+        if ansicht::spielt_der_mac_ton(&ton) {
+            return Ok((ton, pfad.to_path_buf()));
+        }
+        let kopie = self.platz(pfad, "ton.m4a")?;
+        if !kopie.exists() {
+            ansicht::tonkopie(&self.werkzeuge, &ton, &kopie, &steuerung)?;
+        }
+        Ok((ton, kopie))
     }
 
     pub fn bild(&self, quelle: &Quelldatei, zeit: Zeit) -> Ergebnis<Vec<u8>> {
@@ -58,9 +84,9 @@ impl Zwischenspeicher {
         self.holen(datei, || ansicht::einzelbild(&self.werkzeuge, quelle, zeit, BILD_HOEHE, &Steuerung::default()))
     }
 
-    pub fn pegel(&self, quelle: &Quelldatei) -> Ergebnis<Vec<u8>> {
-        let datei = self.platz(&quelle.pfad, "pegel")?;
-        self.holen(datei, || ansicht::pegel(&self.werkzeuge, quelle, &Steuerung::default()))
+    pub fn pegel(&self, ton: &Tonort) -> Ergebnis<Vec<u8>> {
+        let datei = self.platz(ton.pfad, &format!("pegel-{}", ton.strom))?;
+        self.holen(datei, || ansicht::pegel(&self.werkzeuge, ton, &Steuerung::default()))
     }
 
     fn holen(&self, datei: PathBuf, rechnen: impl FnOnce() -> Ergebnis<Vec<u8>>) -> Ergebnis<Vec<u8>> {
@@ -105,10 +131,10 @@ impl Zwischenspeicher {
         summe(&self.ordner)
     }
 
-    /// Leert alles bis auf die Vorschaukopien der genannten Quellen, denn die spielt der Mac gerade ab.
-    pub fn leeren(&self, benutzt: &[&Quelldatei]) -> Ergebnis<()> {
+    /// Leert alles bis auf das, was zu den genannten Dateien gehört, denn deren Kopien spielt der Mac gerade ab.
+    pub fn leeren(&self, benutzt: &[&Path]) -> Ergebnis<()> {
         let behalten: Vec<PathBuf> =
-            benutzt.iter().filter_map(|q| self.kopie(q).ok()?.parent().map(Path::to_path_buf)).collect();
+            benutzt.iter().filter_map(|p| self.platz(p, "").ok()?.parent().map(Path::to_path_buf)).collect();
         for eintrag in std::fs::read_dir(&self.ordner).map_err(Fehler::datei(&self.ordner))?.flatten() {
             let pfad = eintrag.path();
             if pfad.is_dir() && !behalten.contains(&pfad) {

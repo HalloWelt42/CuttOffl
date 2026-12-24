@@ -8,6 +8,7 @@
   import Einstellungen from "./teile/Einstellungen.svelte";
   import Exportblatt from "./teile/Exportblatt.svelte";
   import Exporte from "./teile/Exporte.svelte";
+  import Frueher from "./teile/Frueher.svelte";
   import Fuss from "./teile/Fuss.svelte";
   import Grund from "./teile/Grund.svelte";
   import Hilfe from "./teile/Hilfe.svelte";
@@ -71,6 +72,7 @@
     {/if}
     {#if !z.vollbild}<Fuss />{/if}
     {#if z.exportblatt && z.projekt}<Exportblatt projekt={z.projekt} />{/if}
+    {#if z.frueher}<Frueher {...z.frueher} />{/if}
     {#if ziehend && z.seite === "schnitt" && z.projekt}<div class="ziehziel">Ins Projekt aufnehmen</div>{/if}
   {/if}
   <Meldungen />

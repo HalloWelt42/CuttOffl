@@ -61,6 +61,26 @@ pub struct Folge {
     pub teile: Vec<Teil>,
     /// Größe des Films, wenn sich die Videos unterscheiden und jedes für sich eingepasst wird
     pub einpassen: Option<(f64, f64)>,
+    /// Musik und anderer Ton unter dem Film; nichts davon reicht über sein Ende
+    pub klaenge: Vec<Klang>,
+}
+
+/// Ein Stück der Tonspur an seinem Platz
+#[derive(Debug, Clone, PartialEq)]
+pub struct Klang {
+    pub datei: PathBuf,
+    pub von: Zeit,
+    pub dauer: Zeit,
+    pub ab: Zeit,
+    pub lautstaerke: f32,
+    pub einblenden: Zeit,
+    pub ausblenden: Zeit,
+}
+
+impl Folge {
+    fn dateien(&self) -> impl Iterator<Item = &PathBuf> {
+        self.teile.iter().filter_map(|t| t.datei.as_ref()).chain(self.klaenge.iter().map(|k| &k.datei))
+    }
 }
 
 pub enum Meldung {
@@ -269,8 +289,8 @@ impl Buehne {
             self.leeren();
             return;
         }
-        self.dateien.retain(|pfad, _| folge.teile.iter().any(|t| t.datei.as_ref() == Some(pfad)));
-        for pfad in folge.teile.iter().filter_map(|t| t.datei.as_ref()) {
+        self.dateien.retain(|pfad, _| folge.dateien().any(|d| d == pfad));
+        for pfad in folge.dateien() {
             if !self.dateien.contains_key(pfad) {
                 self.dateien.insert(pfad.clone(), oeffnen(pfad));
             }
@@ -297,7 +317,7 @@ impl Buehne {
         let spieler = self.bahnen[hinten].spieler.clone();
         match &ladung.phase {
             Phase::Oeffnen => {
-                if ladung.folge.teile.iter().filter_map(|t| t.datei.as_ref()).any(|p| laedt_noch(&self.dateien[p])) {
+                if ladung.folge.dateien().any(|p| laedt_noch(&self.dateien[p])) {
                     return mit_spaeter(Buehne::weiter);
                 }
                 match zusammensetzen(&ladung.folge, &self.dateien, self.mtm) {
@@ -533,11 +553,22 @@ fn zusammensetzen(
         if bis_jetzt.compare(ab) < 0 {
             bild.insertEmptyTimeRange(CMTimeRange::from_time_to_time(bis_jetzt, ab));
         }
+        let mut reglerliste: Vec<Retained<AVAudioMixInputParameters>> = vec![Retained::into_super(regler)];
+        for gruppe in nebeneinander(&folge.klaenge) {
+            let ton = neue_spur(AVMediaTypeAudio).ok_or_else(gescheitert)?;
+            let regler = AVMutableAudioMixInputParameters::audioMixInputParametersWithTrack(Some(&ton));
+            for klang in gruppe {
+                // Eine Datei ohne Ton bleibt still; der Export sagt, was mit ihr ist.
+                let Some(quelle) = spur(&dateien[&klang.datei], AVMediaTypeAudio) else { continue };
+                einsetzen(&ton, &quelle, CMTimeRange::new(mikro(klang.von), mikro(klang.dauer)), mikro(klang.ab))?;
+                blenden(&regler, klang);
+            }
+            reglerliste.push(Retained::into_super(regler));
+        }
         let posten = AVPlayerItem::playerItemWithAsset(&film, mtm);
-        if folge.teile.iter().any(|t| t.lautstaerke != 1.0) {
+        if !folge.klaenge.is_empty() || folge.teile.iter().any(|t| t.lautstaerke != 1.0) {
             let mischung = AVMutableAudioMix::audioMix();
-            let regler: Retained<AVAudioMixInputParameters> = Retained::into_super(regler);
-            mischung.setInputParameters(&NSArray::from_retained_slice(&[regler]));
+            mischung.setInputParameters(&NSArray::from_retained_slice(&reglerliste));
             posten.setAudioMix(Some(&mischung));
         }
         if let Some((breite, hoehe)) = folge.einpassen {
@@ -554,6 +585,36 @@ fn zusammensetzen(
             posten.setVideoComposition(Some(&bildfolge));
         }
         Ok(posten)
+    }
+}
+
+/// Verteilt Stücke auf Spuren, in denen sich keine zwei überlappen.
+fn nebeneinander(klaenge: &[Klang]) -> Vec<Vec<&Klang>> {
+    let mut geordnet: Vec<&Klang> = klaenge.iter().collect();
+    geordnet.sort_by_key(|k| k.ab);
+    let mut spuren: Vec<Vec<&Klang>> = Vec::new();
+    for klang in geordnet {
+        match spuren.iter_mut().find(|s| s.last().is_none_or(|l| l.ab + l.dauer <= klang.ab)) {
+            Some(spur) => spur.push(klang),
+            None => spuren.push(vec![klang]),
+        }
+    }
+    spuren
+}
+
+unsafe fn blenden(regler: &AVMutableAudioMixInputParameters, k: &Klang) {
+    let ende = k.ab + k.dauer;
+    let rampe = |von: f32, bis: f32, ab: Zeit, dauer: Zeit| {
+        let bereich = CMTimeRange::new(mikro(ab), mikro(dauer));
+        regler.setVolumeRampFromStartVolume_toEndVolume_timeRange(von, bis, bereich);
+    };
+    if k.einblenden > Zeit::NULL {
+        rampe(0.0, k.lautstaerke, k.ab, k.einblenden);
+    } else {
+        regler.setVolume_atTime(k.lautstaerke, mikro(k.ab));
+    }
+    if k.ausblenden > Zeit::NULL {
+        rampe(k.lautstaerke, 0.0, ende - k.ausblenden, k.ausblenden);
     }
 }
 
@@ -614,6 +675,27 @@ pub fn pruefen() -> serde_json::Value {
     })
 }
 
+/// Schreibt, was gerade zu hören wäre, mit allen Reglern in eine Datei. `fertig` kommt später.
+#[cfg(feature = "pruefstand")]
+pub fn tonprobe(ziel: &Path, fertig: impl Fn(Option<String>) + 'static) {
+    let posten = BUEHNE.with_borrow(|b| b.as_ref().and_then(|b| unsafe { b.bahnen[b.vorn].spieler.currentItem() }));
+    let Some(posten) = posten else { return fertig(Some("nichts geladen".into())) };
+    unsafe {
+        let Some(lauf) =
+            AVAssetExportSession::exportSessionWithAsset_presetName(&posten.asset(), AVAssetExportPresetAppleM4A)
+        else {
+            return fertig(Some("kein Export".into()));
+        };
+        lauf.setOutputFileType(AVFileTypeAppleM4A);
+        lauf.setOutputURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&ziel.to_string_lossy()))));
+        lauf.setAudioMix(posten.audioMix().as_deref());
+        let hier = lauf.clone();
+        lauf.exportAsynchronouslyWithCompletionHandler(&RcBlock::new(move || {
+            fertig(hier.error().map(|f| f.localizedDescription().to_string()));
+        }));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,6 +711,23 @@ mod tests {
         let t = eingepasst(CGSize::new(1920.0, 1080.0), gedreht, (1920.0, 1080.0));
         assert_eq!(anwenden(t, 0.0, 1080.0), (656, 0));
         assert_eq!(anwenden(t, 1920.0, 0.0), (1264, 1080));
+    }
+
+    #[test]
+    fn ueberlappende_stuecke_bekommen_eigene_spuren() {
+        let klang = |ab: i64, dauer: i64| Klang {
+            datei: "a.wav".into(),
+            von: Zeit::NULL,
+            dauer: Zeit(dauer),
+            ab: Zeit(ab),
+            lautstaerke: 1.0,
+            einblenden: Zeit::NULL,
+            ausblenden: Zeit::NULL,
+        };
+        let klaenge = [klang(5, 5), klang(0, 5), klang(3, 4), klang(10, 1)];
+        let beginne: Vec<Vec<i64>> =
+            nebeneinander(&klaenge).iter().map(|s| s.iter().map(|k| k.ab.0).collect()).collect();
+        assert_eq!(beginne, [vec![0, 5, 10], vec![3]]);
     }
 
     #[test]

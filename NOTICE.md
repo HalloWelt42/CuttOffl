@@ -21,9 +21,11 @@ Prüfsummen der Quelltexte, steht vollständig in `tools/ffmpeg_bauen.sh`.
 | Tauri mit wry, tao und dem Baustein für Dateifenster | MIT oder Apache-2.0, tao: Apache-2.0 | https://tauri.app |
 | objc2, block2, dispatch2 und die Anbindungen an macOS | MIT, zum Teil auch Zlib oder Apache-2.0 | https://github.com/madsmtm/objc2 |
 | serde, serde_json, thiserror, tempfile, uuid | MIT oder Apache-2.0 | https://crates.io |
+| rusqlite mit SQLite, für Projekte der früheren Fassung | MIT, SQLite: gemeinfrei | https://github.com/rusqlite/rusqlite |
+| ureq mit rustls, für die Spracherkennung | MIT oder Apache-2.0, rustls auch ISC | https://github.com/algesten/ureq |
 | ts-rs, nur beim Bauen | MIT | https://github.com/Aleph-Alpha/ts-rs |
 
-Mit Tauri kommen weitere Bausteine, alle unter MIT, Apache-2.0, BSD, Zlib, Unlicense, Unicode-3.0 oder MPL-2.0. Unter
+Mit Tauri kommen weitere Bausteine, alle unter MIT, Apache-2.0, BSD, ISC, Zlib, Unlicense, Unicode-3.0 oder MPL-2.0. Unter
 MPL-2.0 stehen `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` und `selectors`; sie sind unverändert, ihr
 Quelltext liegt auf https://crates.io. Die genauen Fassungen stehen in `Cargo.lock`.
 
@@ -39,4 +41,6 @@ Quelltext liegt auf https://crates.io. Die genauen Fassungen stehen in `Cargo.lo
 
 ## Netz
 
-CuttOffl baut keine Verbindung ins Netz auf. Es gibt keine Statistik und kein Konto, Schriften und Symbole liegen bei.
+CuttOffl baut von sich aus keine Verbindung ins Netz auf. Es gibt keine Statistik und kein Konto, Schriften und Symbole
+liegen bei. Einzige Ausnahme ist die Spracherkennung: Wer sie einrichtet, schickt den Ton eines Videos auf Tastendruck an
+die eigene Leitstelle (`docs/LEITSTELLE.md`).

@@ -40,6 +40,10 @@ Beschreibung je Stück liest er alle.
 | `quelle` | Format und Verzeichnis aller Bilder einer Datei, immer aus dem Original |
 | `plan` | Was kopiert und was gerechnet wird, und warum; startet kein Programm |
 | `rendern`, `ton`, `mp4` | Führen den Plan aus |
+| `untertitel`, `einbrennen` | Zeilen in Zeiten des Videos, SRT lesen und schreiben, Text im Bild |
+| `tonspur` | Musik mit Platz im Film, Lautstärke und Blenden |
+| `sprache` | Zerlegt den Ton für die Spracherkennung und macht aus Wörtern Zeilen; kennt kein Netz |
+| `uebernahme` | Liest Projekte der früheren Fassung, ohne an ihnen etwas zu ändern |
 | `auftrag`, `steuerung` | Warteschlange, Fortschritt, Abbruch |
 | `verlauf`, `ansicht` | Widerrufen und Wiederholen; Vorschaubilder, Pegel und Vorschaukopien |
 
@@ -53,13 +57,19 @@ Die App liegt in zwei Teilen darüber:
 **Vorschau:** Der Player des Mac spielt die Originale direkt und liegt hinter der durchsichtigen Oberfläche. Was er nicht
 lesen kann, bekommt eine Vorschaukopie im Zwischenspeicher. Exportiert wird immer aus dem Original.
 
+**Untertitel** hängen am Video, nicht am Film: Wird umgestellt oder gekürzt, wandern sie mit. Im Bild zeichnet sie die
+Vorschau mit denselben Maßen und derselben Schrift wie der Export.
+
+**Spracherkennung** läuft über eine Leitstelle im eigenen Netz und nur, wenn eine eingerichtet ist
+([`LEITSTELLE.md`](LEITSTELLE.md)).
+
 ## Etappen
 
 1. **Kern** (fertig): Schnittliste, Rendern, Aufträge, Messung an Prüfvideos.
 2. **Entwürfe der Oberfläche** (fertig).
 3. **Mac-App** (fertig): Videos öffnen, schneiden, exportieren. FFmpeg liegt der App bei, gebaut ohne GPL-Teile
    (`tools/ffmpeg_bauen.sh`), denn die Videoeinheit genügt.
-4. **Untertitel und Tonspur**: dazu Fortschritt und Abbruch über dieselbe Warteschlange; Übernahme alter Projekte.
+4. **Untertitel und Tonspur** (fertig), dazu Spracherkennung und die Übernahme früherer Projekte.
 
 ## Bekannte Grenzen des Kerns
 
@@ -77,6 +87,7 @@ lesen kann, bekommt eine Vorschaukopie im Zwischenspeicher. Exportiert wird imme
     cargo build -p cuttoffl-app --features pruefstand
     node app/pruefung/pruefen.mjs       schneidet mit Maus und Tastatur und liest Bildnummern vom Schirm und aus Exporten
     node app/pruefung/rundherum.mjs     Lautstärke, Ablegen, Entfernen, Menü, hartes Beenden
+    node app/pruefung/spuren.mjs        Untertitel, Musik, Spracherkennung mit einer Attrappe, Übernahme; misst auch den Ton
     node app/pruefung/ansichten.mjs     alle Seiten in allen Größen, hell und dunkel, auf Abgeschnittenes
 
 Die Bedienprüfungen starten die echte App mit einem eigenen Datenordner; Projekte des Nutzers bleiben unberührt.

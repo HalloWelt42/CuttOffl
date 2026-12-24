@@ -21,6 +21,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tempfile.workspace = true
 ts-rs.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "multipart", "json"] }
 uuid.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -32,5 +33,6 @@ objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-media = "0.3"
+objc2-core-text = "0.3"
 objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"

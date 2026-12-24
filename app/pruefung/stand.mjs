@@ -75,6 +75,10 @@ export class App {
 
   js = (text) => this.fragen({ art: "js", text });
   menue = (kennung) => this.fragen({ art: "menue", kennung });
+  /** Womit der nächste Dialog zum Wählen antwortet */
+  waehle = (...pfade) => this.fragen({ art: "waehle", pfade });
+  /** Der Ton der Vorschau als Datei */
+  tonprobe = (ziel) => this.fragen({ art: "tonprobe", ziel }).then(() => ziel);
   player = () => this.fragen({ art: "player" });
   /** Ruft einen Befehl der Hülle, so wie es die Oberfläche tut, ohne auf das Ergebnis zu warten. */
   befehl = (name, werte = {}) =>
@@ -86,15 +90,18 @@ export class App {
   taste = (key, mehr = {}) =>
     this.js(`window.dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify({ key, ...mehr, cancelable: true })})); 1`);
 
+  /** Drückt oder lässt los, sobald die echte Maustaste frei ist. */
+  griff = (griff, p) => bis("die Maustaste ist frei", async () => !(await this.fragen({ art: "maus", griff, ...p }))?.belegt, 30_000);
+
   /** Zieht mit der Maus von einer Stelle zur anderen; ohne Ziel ist es ein Klick. */
   async maus(von, nach = von, schritte = 8) {
-    await this.fragen({ art: "maus", griff: "druecken", ...von });
+    await this.griff("druecken", von);
     for (let i = 1; i <= schritte && nach !== von; i += 1) {
       const p = i / schritte;
       await this.fragen({ art: "maus", griff: "ziehen", x: von.x + (nach.x - von.x) * p, y: von.y + (nach.y - von.y) * p });
       await warten(16);
     }
-    await this.fragen({ art: "maus", griff: "loslassen", ...nach });
+    await this.griff("loslassen", nach);
   }
 
   /** Die Mitte eines Elements, auf Wunsch versetzt. */

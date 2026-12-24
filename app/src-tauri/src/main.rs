@@ -3,18 +3,26 @@
 //! - [`vertrag`]: was Hülle und Oberfläche austauschen
 //! - [`befehle`], [`medien`], [`menue`]: Eingänge
 //! - [`werkstatt`]: das offene Projekt, Hintergrundarbeit und Export
+//! - [`tonspur`], [`untertitel`], [`altprojekte`]: weitere Teile der Werkstatt
+//! - [`leitstelle`]: die Spracherkennung im eigenen Netz
+//! - [`schrift`]: malt Untertitel für den Export
 //! - [`offen`]: das Rechnen am offenen Projekt, ohne Fäden und Fenster
 //! - [`vorschau`]: der System-Player
 //! - [`ablage`], [`zwischenspeicher`]: Dateien der App
 
 mod ablage;
+mod altprojekte;
 mod befehle;
+mod leitstelle;
 mod mac;
 mod medien;
 mod menue;
 mod offen;
 #[cfg(feature = "pruefstand")]
 mod pruefstand;
+mod schrift;
+mod tonspur;
+mod untertitel;
 mod vertrag;
 mod vorschau;
 mod werkstatt;
@@ -22,6 +30,7 @@ mod zwischenspeicher;
 
 use ablage::Ablage;
 use cuttoffl_kern::programm::Werkzeuge;
+use leitstelle::Leitstelle;
 use std::path::PathBuf;
 use tauri::{
     AppHandle, LogicalPosition, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindowBuilder, WindowEvent,
@@ -53,6 +62,7 @@ fn main() {
             befehle::projekt_entfernen,
             befehle::videos_waehlen,
             befehle::ordner_waehlen,
+            befehle::dateien_aufnehmen,
             befehle::videos_aufnehmen,
             befehle::video_zuordnen,
             befehle::video_entfernen,
@@ -63,6 +73,25 @@ fn main() {
             befehle::clip_verschieben,
             befehle::clip_entfernen,
             befehle::clip_lautstaerke,
+            befehle::musik_waehlen,
+            befehle::musik_aufnehmen,
+            befehle::ton_aendern,
+            befehle::ton_teilen,
+            befehle::ton_entfernen,
+            befehle::ton_zuordnen,
+            befehle::videoton,
+            befehle::untertitel_waehlen,
+            befehle::untertitel_laden,
+            befehle::untertitel_neu,
+            befehle::untertitel_text,
+            befehle::untertitel_zeiten,
+            befehle::untertitel_entfernen,
+            befehle::untertitel_erkennen,
+            befehle::erkennung_abbrechen,
+            befehle::erkennungsdienst,
+            befehle::erkennungsmodell,
+            befehle::altprojekte,
+            befehle::altprojekte_uebernehmen,
             befehle::zuruecknehmen,
             befehle::wiederholen,
             befehle::ausgabe_setzen,
@@ -102,7 +131,8 @@ fn einrichten(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
     let werkzeuge = werkzeuge();
     let speicher = Zwischenspeicher::neu(speicher, werkzeuge.clone())?;
-    let werkstatt = Werkstatt::neu(app.clone(), Ablage::neu(daten)?, speicher, werkzeuge, filme);
+    let leitstelle = Leitstelle::neu(&daten);
+    let werkstatt = Werkstatt::neu(app.clone(), Ablage::neu(daten)?, speicher, werkzeuge, leitstelle, filme);
     app.manage(werkstatt.clone());
     menue::einrichten(app)?;
     let fenster = WebviewWindowBuilder::new(app, FENSTER, WebviewUrl::default())
@@ -144,7 +174,7 @@ fn geschehen(app: &AppHandle, ereignis: RunEvent) {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
                 let werkstatt = app.state::<Werkstatt>();
-                if let Err(f) = werkstatt.videos_aufnehmen(pfade) {
+                if let Err(f) = werkstatt.dateien_aufnehmen(pfade) {
                     werkstatt.fehler(f);
                 }
             });
@@ -154,19 +184,31 @@ fn geschehen(app: &AppHandle, ereignis: RunEvent) {
     }
 }
 
-/// Beendet die App. Läuft noch ein Export, entscheidet der Nutzer.
+/// Beendet die App. Läuft noch etwas, entscheidet der Nutzer.
 pub fn beenden(app: &AppHandle) {
-    if !app.state::<Werkstatt>().exportiert_gerade() {
+    let werkstatt = app.state::<Werkstatt>();
+    let (titel, folge, ja, nein) = if werkstatt.exportiert_gerade() {
+        (
+            "Ein Export läuft noch",
+            "Beenden bricht den Export ab. Die halbe Datei wird gelöscht, deine Videos bleiben unberührt.",
+            "Export abbrechen und beenden",
+            "Weiter exportieren",
+        )
+    } else if !werkstatt.erkennungen().is_empty() {
+        (
+            "Untertitel werden noch erkannt",
+            "Beenden bricht das ab. Das Projekt bleibt, wie es ist.",
+            "Abbrechen und beenden",
+            "Weiter erkennen",
+        )
+    } else {
         return app.exit(0);
-    }
+    };
     let handle = app.clone();
     app.dialog()
-        .message("Beenden bricht den Export ab. Die halbe Datei wird gelöscht, deine Videos bleiben unberührt.")
-        .title("Ein Export läuft noch")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Export abbrechen und beenden".into(),
-            "Weiter exportieren".into(),
-        ))
+        .message(folge)
+        .title(titel)
+        .buttons(MessageDialogButtons::OkCancelCustom(ja.into(), nein.into()))
         .show(move |ja| {
             if ja {
                 handle.exit(0);

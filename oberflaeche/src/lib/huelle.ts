@@ -39,15 +39,15 @@ export const titeladresse = (projekt: string, stand: number) => `${ADRESSE}/tite
 
 const pegelLager = new Map<string, Promise<Uint8Array | null>>();
 
-/** Die Lautstärke eines Videos, 50 Werte je Sekunde. */
-export function pegel(video: string): Promise<Uint8Array | null> {
-  let p = pegelLager.get(video);
+/** Die Lautstärke eines Videos oder Tonstücks, 50 Werte je Sekunde. Stücke derselben Datei teilen sich eine. */
+export function pegel(id: string, datei = id): Promise<Uint8Array | null> {
+  let p = pegelLager.get(datei);
   if (!p) {
-    p = fetch(`${ADRESSE}/pegel/${video}`)
+    p = fetch(`${ADRESSE}/pegel/${id}`)
       .then(async (a) => (a.ok ? new Uint8Array(await a.arrayBuffer()) : null))
       .catch(() => null);
-    pegelLager.set(video, p);
-    void p.then((werte) => werte ?? pegelLager.delete(video));
+    pegelLager.set(datei, p);
+    void p.then((werte) => werte ?? pegelLager.delete(datei));
   }
   return p;
 }

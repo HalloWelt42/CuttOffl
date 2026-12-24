@@ -1,16 +1,21 @@
 //! Das offene Projekt mit seinen gelesenen Videos und der Stelle, an der die Vorschau steht. Hier läuft kein Faden und
 //! kein Fenster: Es ist nur Rechnen, das Drumherum steht in werkstatt.rs.
 
-use crate::vertrag::{Clipstand, Lage, Planstand, Projektstand, Sprung, Video, Videostand};
-use crate::vorschau::{Bruch, Folge, Teil};
+use crate::vertrag::{
+    Clipstand, Filmzeilenstand, Lage, Planstand, Projektstand, Sprung, Tondateistand, Tonstand, Untertitelstand, Video,
+    Videostand,
+};
+use crate::vorschau::{Bruch, Folge, Klang, Teil};
 use cuttoffl_kern::plan::{abschnitt, planen, Plan, Quellen};
 use cuttoffl_kern::quelle::Quelldatei;
-use cuttoffl_kern::schnittliste::{Clip, LAUT_WIE_ORIGINAL};
+use cuttoffl_kern::schnittliste::{Clip, Quelle, Tonwahl, LAUT_WIE_ORIGINAL};
 use cuttoffl_kern::steuerung::Steuerung;
+use cuttoffl_kern::tonspur::{Tondatei, Tonstueck};
+use cuttoffl_kern::untertitel::im_film;
 use cuttoffl_kern::verlauf::Verlauf;
 use cuttoffl_kern::zeit::Zeit;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Knapp hinter den Beginn eines Bildes gezielt, trifft der Player es auch, wenn Zeiten gerundet sind.
@@ -31,11 +36,24 @@ pub enum Kopie {
     Da(PathBuf),
 }
 
+/// Eine Datei der Tonspur
+pub enum Tonlage {
+    Liest,
+    Bereit {
+        datei: Tondatei,
+        /// Was der Mac abspielt, sie selbst oder eine Kopie
+        spielt: PathBuf,
+    },
+    Fehlt,
+    Fehler(String),
+}
+
 pub struct Offen {
     pub id: Uuid,
     pub verlauf: Verlauf,
     pub quellen: Quellen,
     pub videos: HashMap<Uuid, Videolage>,
+    pub toene: HashMap<PathBuf, Tonlage>,
     /// Diese Videos kommen ganz in den Schnitt, sobald sie gelesen sind.
     pub anhaengen: HashSet<Uuid>,
     pub ungesichert: bool,
@@ -90,6 +108,7 @@ impl Offen {
             verlauf,
             quellen: Quellen::new(),
             videos: HashMap::new(),
+            toene: HashMap::new(),
             anhaengen: HashSet::new(),
             ungesichert: false,
             original: None,
@@ -172,6 +191,18 @@ impl Offen {
         zeit + ZIELPUNKT.min(Zeit((danach - hier).0 / 2))
     }
 
+    /// Wo der Abspielkopf im Film steht, auch wenn gerade ein Original zu sehen ist
+    pub fn filmzeit(&self) -> Zeit {
+        self.im_film
+    }
+
+    /// Welches Video gerade zu sehen ist, an welcher Stelle, und bis wohin es dort läuft
+    pub fn stelle(&self) -> Option<(Uuid, Zeit, Zeit)> {
+        let strecken = self.strecken();
+        let s = strecke_bei(&strecken, self.zeit())?;
+        Some((s.video, self.zeit() - s.ab + s.von, s.bis))
+    }
+
     /// Der Clip unter dem Abspielkopf und die Stelle in seinem Video.
     pub fn unter_dem_kopf(&self) -> Option<(Uuid, Zeit)> {
         let strecken = self.strecken();
@@ -226,14 +257,39 @@ impl Offen {
             let art = (q.bild.angezeigt(), q.bild.drehung);
             gemischt |= *erstes.get_or_insert(art) != art;
         }
-        let clips = &self.verlauf.projekt().clips;
+        let projekt = self.verlauf.projekt();
         let teile = strecken.iter().enumerate().map(|(i, s)| {
-            let laut = if self.original.is_some() { LAUT_WIE_ORIGINAL } else { clips[i].lautstaerke };
+            let laut = match self.original {
+                Some(_) => LAUT_WIE_ORIGINAL,
+                None if projekt.videoton_aus => 0,
+                None => projekt.clips[i].lautstaerke,
+            };
             self.teil(s, laut)
         });
         let teile = teile.filter(|t| t.dauer.oben > 0).collect();
         let einpassen = erstes.filter(|_| gemischt).map(|((b, h), _)| (b as f64, h as f64));
-        Folge { teile, einpassen }
+        let klaenge = if self.original.is_some() { Vec::new() } else { self.klaenge() };
+        Folge { teile, einpassen, klaenge }
+    }
+
+    /// Was von der Tonspur im Film zu hören ist und schon gelesen wurde.
+    fn klaenge(&self) -> Vec<Klang> {
+        let projekt = self.verlauf.projekt();
+        let dauer = projekt.dauer();
+        let hoerbar = projekt.tonspur.iter().filter_map(|t| t.im_film(dauer));
+        let klang = |t: Tonstueck| {
+            let Some(Tonlage::Bereit { spielt, .. }) = self.toene.get(&t.pfad) else { return None };
+            Some(Klang {
+                datei: spielt.clone(),
+                von: t.von,
+                dauer: t.dauer(),
+                ab: t.ab,
+                lautstaerke: t.lautstaerke as f32 / LAUT_WIE_ORIGINAL as f32,
+                einblenden: t.einblenden,
+                ausblenden: t.ausblenden,
+            })
+        };
+        hoerbar.filter_map(klang).collect()
     }
 
     fn teil(&self, s: &Strecke, lautstaerke: u16) -> Teil {
@@ -281,13 +337,70 @@ impl Offen {
         Projektstand {
             id: self.id,
             name: projekt.name.clone(),
-            videos: projekt.quellen.iter().map(|q| self.video(q.id, &q.pfad)).collect(),
+            videos: projekt.quellen.iter().map(|q| self.video(q)).collect(),
             clips,
             dauer: ab,
+            untertitel: self.untertitel(),
+            filmzeilen: self.filmzeilen(),
+            tonspur: projekt.tonspur.iter().map(|t| self.tonstand(t)).collect(),
+            videoton_aus: projekt.videoton_aus,
             ausgabe: projekt.ausgabe.clone(),
             zurueck: self.verlauf.kann_zurueck(),
             vor: self.verlauf.kann_vor(),
             plan: plan.map(|p| self.planstand(p)),
+        }
+    }
+
+    fn untertitel(&self) -> Vec<Untertitelstand> {
+        let zeilen = self.verlauf.projekt().untertitel.iter();
+        let stand = zeilen.map(|u| Untertitelstand {
+            id: u.id,
+            video: u.quelle,
+            von: u.von.0,
+            bis: u.bis.0,
+            text: u.text.clone(),
+        });
+        stand.collect()
+    }
+
+    fn filmzeilen(&self) -> Vec<Filmzeilenstand> {
+        let projekt = self.verlauf.projekt();
+        let zeilen = im_film(&projekt.clips, &projekt.untertitel).into_iter();
+        let stand = zeilen.map(|z| Filmzeilenstand {
+            untertitel: z.untertitel,
+            clip: z.clip,
+            von: z.zeile.von.0,
+            bis: z.zeile.bis.0,
+        });
+        stand.collect()
+    }
+
+    fn tonstand(&self, t: &Tonstueck) -> Tonstand {
+        let stand = match self.toene.get(&t.pfad) {
+            Some(Tonlage::Bereit { .. }) => Tondateistand::Bereit,
+            Some(Tonlage::Fehlt) => Tondateistand::Fehlt,
+            Some(Tonlage::Fehler(meldung)) => Tondateistand::Fehler { meldung: meldung.clone() },
+            Some(Tonlage::Liest) | None => Tondateistand::Liest,
+        };
+        Tonstand {
+            id: t.id,
+            name: t.anzeigename(),
+            pfad: t.pfad.clone(),
+            ab: t.ab.0,
+            von: t.von.0,
+            bis: t.bis.0,
+            lautstaerke: t.lautstaerke,
+            einblenden: t.einblenden.0,
+            ausblenden: t.ausblenden.0,
+            stand,
+        }
+    }
+
+    /// Wie lang die Datei eines Stücks ist, sobald sie gelesen ist
+    pub fn tonlaenge(&self, pfad: &Path) -> Option<Zeit> {
+        match self.toene.get(pfad)? {
+            Tonlage::Bereit { datei, .. } => Some(datei.dauer),
+            _ => None,
         }
     }
 
@@ -309,15 +422,16 @@ impl Offen {
         let hoehe = projekt.clips.first().and_then(|c| self.quellen.get(&c.quelle)).map_or(0, |q| q.bild.angezeigt().1);
         Planstand {
             kopiert: plan.kopierte_bilder() as f64 / plan.bilder().max(1) as f64,
-            groesse: plan.groesse_beim_kopieren(&self.quellen, ausgabe.ton.then_some(ausgabe.ton_datenrate)),
+            groesse: plan
+                .groesse_beim_kopieren(&self.quellen, (ausgabe.ton != Tonwahl::Ohne).then_some(ausgabe.ton_datenrate)),
             grund: plan.grund,
             hinweise: plan.hinweise,
             hoehe,
         }
     }
 
-    fn video(&self, id: Uuid, pfad: &std::path::Path) -> Video {
-        let stand = match (self.videos.get(&id), self.quellen.get(&id)) {
+    fn video(&self, quelle: &Quelle) -> Video {
+        let stand = match (self.videos.get(&quelle.id), self.quellen.get(&quelle.id)) {
             (Some(Videolage::Fehlt), _) => Videostand::Fehlt,
             (Some(Videolage::Fehler(meldung)), _) => Videostand::Fehler { meldung: meldung.clone() },
             (Some(Videolage::Bereit(kopie)), Some(q)) => {
@@ -330,8 +444,7 @@ impl Offen {
             }
             _ => Videostand::Liest,
         };
-        let name = pfad.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        Video { id, name, pfad: pfad.to_path_buf(), stand }
+        Video { id: quelle.id, name: quelle.anzeigename(), pfad: quelle.pfad.clone(), stand }
     }
 }
 
@@ -501,6 +614,35 @@ mod tests {
         assert_eq!(stand.clips[0].kopiert, [(bild(50).0, bild(100).0)]);
         assert_eq!((stand.clips[1].ab, stand.dauer), (bild(90).0, bild(93).0));
         assert!((stand.plan.unwrap().kopiert - 50.0 / 93.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn musik_endet_mit_dem_film_und_wartet_auf_ihre_datei() {
+        let (mut o, video) = offen();
+        let stueck = Tonstueck { ausblenden: bild(2), ..Tonstueck::neu("m.mp3".into(), bild(100), bild(2)) };
+        o.verlauf.aendern(|p| p.ton_einfuegen(stueck)).unwrap();
+        assert!(o.folge().klaenge.is_empty());
+        let datei = Tondatei {
+            pfad: "m.mp3".into(),
+            strom: 0,
+            codec: "mp3".into(),
+            kanaele: 2,
+            dauer: bild(100),
+            nullpunkt: Zeit::NULL,
+        };
+        o.toene.insert("m.mp3".into(), Tonlage::Bereit { datei, spielt: "k.m4a".into() });
+        let klang = o.folge().klaenge.remove(0);
+        assert_eq!((klang.ab, klang.dauer, klang.ausblenden), (bild(2), bild(6), bild(2)));
+        assert_eq!(klang.datei, PathBuf::from("k.m4a"));
+        o.verlauf
+            .aendern(|p| {
+                p.videoton_aus = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(o.folge().teile.iter().all(|t| t.lautstaerke == 0.0));
+        o.original = Some(video);
+        assert!(o.folge().klaenge.is_empty() && o.folge().teile[0].lautstaerke == 1.0, "das Original klingt für sich");
     }
 
     #[test]

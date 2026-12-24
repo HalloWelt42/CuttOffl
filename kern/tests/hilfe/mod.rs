@@ -6,6 +6,8 @@
 // Jede Testdatei übersetzt diese Hilfe für sich und braucht nur einen Teil davon.
 #![allow(dead_code)]
 
+use cuttoffl_kern::einbrennen::Textbild;
+use cuttoffl_kern::fehler::Ergebnis;
 use cuttoffl_kern::programm::Werkzeuge;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -154,12 +156,85 @@ pub fn eintrag(datei: &Path, strom: &str, was: &str) -> String {
         .to_owned()
 }
 
+/// Malt statt Schrift eine Fläche, deren Grau den Text verrät: "1", "2" oder "3".
+pub fn malen(bild: &Textbild) -> Ergebnis<Vec<u8>> {
+    let farbe = match bild.text.parse::<u32>() {
+        Ok(nummer) => format!("0x{:06x}", 0x505050 * nummer),
+        Err(_) => "black@0".into(),
+    };
+    let flaeche = format!("color={farbe}:s={}x{},format=rgba", bild.breite, bild.hoehe);
+    let angaben = ["-f", "lavfi", "-i", &flaeche, "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-"];
+    Ok(ausfuehren(ffmpeg().args(angaben)))
+}
+
+/// Welchen Text [`malen`] auf jedes Bild gemalt hat; 0, wo keiner ist. Gemessen an zwei weit entfernten Stellen: ohne
+/// Text ist dort Bewegung und damit verschiedenes Grau. `weiss` ist die Helligkeit, auf die Weiß gedämpft ist.
+pub fn texte_im_bild(datei: &Path, weiss: f64) -> Vec<usize> {
+    let mut befehl = ffmpeg();
+    befehl.arg("-i").arg(datei).args(["-map", "0:v:0"]);
+    let filter = "crop=iw:ih/4:0:ih*3/4,scale=16:1:flags=area,format=gray";
+    let roh = ausfuehren(befehl.args(["-vf", filter, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]));
+    let messen = |zeile: &[u8]| {
+        let (tief, hoch) = (*zeile.iter().min().unwrap(), *zeile.iter().max().unwrap());
+        if hoch - tief > 6 {
+            return 0;
+        }
+        (tief as f64 / weiss / 80.0).round() as usize
+    };
+    roh.chunks(16).map(messen).collect()
+}
+
+/// Der Ton eines Videos als eigene Datei
+pub fn nur_ton(quelle: &Path, name: &str, art: &[&str]) -> PathBuf {
+    let ziel = quelle.with_file_name(name);
+    ausfuehren(ffmpeg().arg("-i").arg(quelle).args(["-map", "0:a"]).args(art).arg(&ziel));
+    ziel
+}
+
+pub fn rauschen(ordner: &Path, name: &str, dauer: f64, laut: f64) -> PathBuf {
+    let ziel = ordner.join(name);
+    let ton = format!("anoisesrc=c=pink:r={RATE}:a={laut}:d={dauer}:s=7");
+    ausfuehren(ffmpeg().args(["-f", "lavfi", "-i", &ton]).arg(&ziel));
+    ziel
+}
+
+/// Lautheit des ganzen Tons in LUFS
+pub fn lautheit(datei: &Path) -> f64 {
+    let mut befehl = Command::new("ffmpeg");
+    befehl.args(["-nostats", "-i"]).arg(datei).args(["-map", "0:a", "-af", "ebur128", "-f", "null", "-"]);
+    let meldung = String::from_utf8(befehl.output().unwrap().stderr).unwrap();
+    let ende = meldung.rsplit("Integrated loudness:").next().unwrap();
+    ende.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// Lauteste Stelle ab `ab` und dann alle `abstand` Sekunden, jeweils in den 50 ms danach
+pub fn spitzen(datei: &Path, ab: f64, abstand: f64) -> Vec<f32> {
+    let ton = abtastwerte(datei);
+    let stelle = |n: usize| ((ab + n as f64 * abstand) * RATE as f64) as usize;
+    let fenster = |n: usize| ton.get(stelle(n)..(stelle(n) + RATE / 20).min(ton.len()));
+    (0..).map_while(fenster).map(|w| w.iter().fold(0f32, |hoch, x| hoch.max(x.abs()))).collect()
+}
+
+/// Der linke Kanal; ein Zusammenrechnen der Kanäle veränderte die Lautstärke.
+fn abtastwerte(datei: &Path) -> Vec<f32> {
+    let mut befehl = ffmpeg();
+    befehl.arg("-i").arg(datei).args([
+        "-map",
+        "0:a:0",
+        "-af",
+        "pan=mono|c0=c0",
+        "-ar",
+        &RATE.to_string(),
+        "-f",
+        "f32le",
+        "-",
+    ]);
+    ausfuehren(&mut befehl).as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+}
+
 /// Zeitpunkte, an denen der Ton knackt, und seine ganze Länge, in Sekunden.
 pub fn knacke(datei: &Path) -> (Vec<f64>, f64) {
-    let mut befehl = ffmpeg();
-    befehl.arg("-i").arg(datei).args(["-map", "0:a:0", "-ac", "1", "-ar", &RATE.to_string(), "-f", "f32le", "-"]);
-    let roh = ausfuehren(&mut befehl);
-    let ton: Vec<f32> = roh.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let ton = abtastwerte(datei);
     let mut stellen = Vec::new();
     let mut i = 0;
     while i < ton.len() {

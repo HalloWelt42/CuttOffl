@@ -20,14 +20,21 @@ const ABLAGE: &[Teil] = &[
     Punkt("projekt_neu", "Neues Projekt", Some("Cmd+N")),
     Punkt("oeffnen", "Öffnen ...", Some("Cmd+O")),
     Punkt("video_dazu", "Video hinzufügen ...", Some("Cmd+I")),
+    Punkt("musik_dazu", "Musik hinzufügen ...", Some("Shift+Cmd+I")),
+    Punkt("untertitel_laden", "Untertitel laden ...", None),
     Strich,
     Punkt("export", "Exportieren ...", Some("Cmd+E")),
+    Strich,
+    Punkt("altprojekte", "Frühere Projekte übernehmen ...", None),
 ];
 
 const SCHNITT: &[Teil] = &[
     Punkt("spielen", "Abspielen & Pause", None),
     Punkt("teilen", "Am Abspielkopf teilen", Some("Cmd+B")),
-    Punkt("entfernen", "Clip entfernen", None),
+    Punkt("entfernen", "Entfernen", None),
+    Strich,
+    Punkt("untertitel_neu", "Untertitel einfügen", Some("Cmd+T")),
+    Haken("videoton", "Ton der Videos"),
     Strich,
     Punkt("schnitt_zurueck", "Zum vorigen Schnitt", None),
     Punkt("schnitt_vor", "Zum nächsten Schnitt", None),

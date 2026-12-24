@@ -4,6 +4,7 @@
 use crate::fehler::{Ergebnis, Fehler};
 use crate::programm::{als_datei, zeilen, Werkzeuge};
 use crate::steuerung::Steuerung;
+use crate::tonspur::{Tondatei, Tonort};
 use crate::zeit::{Zeit, Zeitbasis};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -155,6 +156,11 @@ pub struct Quelldatei {
 }
 
 impl Quelldatei {
+    /// Wo der Ton liegt, falls es einen gibt
+    pub fn tonort(&self) -> Option<Tonort<'_>> {
+        self.ton.as_ref().map(|t| Tonort { pfad: &self.pfad, strom: t.strom, nullpunkt: self.nullpunkt })
+    }
+
     pub fn dauer(&self) -> Zeit {
         self.verzeichnis.zeitbasis.zeit(self.verzeichnis.ende) - self.nullpunkt
     }
@@ -196,40 +202,25 @@ impl Quelldatei {
 
     /// Liest Format und Bildverzeichnis. Bei langen Videos dauert das einige Sekunden, die ganze Datei wird durchgesehen.
     pub fn lesen(werkzeuge: &Werkzeuge, pfad: &Path, steuerung: &Steuerung) -> Ergebnis<Quelldatei> {
-        if !pfad.is_file() {
-            return Err(Fehler::DateiFehlt(pfad.to_path_buf()));
-        }
         let nicht_lesbar = |grund: String| Fehler::NichtLesbar { pfad: pfad.to_path_buf(), grund };
-        let probe = probe(werkzeuge, pfad, steuerung).map_err(|e| match e {
-            Fehler::Programm { meldung, .. } => nicht_lesbar(meldung),
-            sonst => sonst,
-        })?;
+        let probe = probe(werkzeuge, pfad, steuerung)?;
         let bild = probe
             .streams
             .iter()
             .find(|s| s.codec_type.as_deref() == Some("video") && s.disposition.attached_pic == 0)
             .ok_or_else(|| nicht_lesbar("Die Datei enthält kein Bild.".into()))?;
-        let behaelter = probe.format.format_name.as_deref().unwrap_or_default();
-        let isomedien = behaelter.split(',').any(|n| n == "mp4" || n == "mov");
         let verzeichnis = verzeichnis(werkzeuge, pfad, bild, steuerung)?;
         if verzeichnis.anzahl() == 0 {
             return Err(nicht_lesbar("Die Datei enthält kein einziges Bild.".into()));
         }
-        // MP4 und MOV zählen ab ihrem eigenen Anfang, andere Behälter ab dem ersten Datenstrom.
-        let nullpunkt = match probe.format.start_time.as_deref().and_then(|t| t.parse().ok()) {
-            Some(beginn) if !isomedien => Zeit::aus_sekunden(beginn),
-            _ => Zeit::NULL,
-        };
-        let ton =
-            probe.streams.iter().find(|s| s.codec_type.as_deref() == Some("audio") && s.channels.unwrap_or(0) > 0);
         Ok(Quelldatei {
             pfad: pfad.to_path_buf(),
             strom: bild.index,
             bild: bildformat(bild).ok_or_else(|| nicht_lesbar("Bildgröße oder Codec sind unbekannt.".into()))?,
-            ton: ton.map(|s| Tonformat { strom: s.index, kanaele: s.channels.unwrap_or(2) }),
+            ton: probe.ton().map(|s| Tonformat { strom: s.index, kanaele: s.channels.unwrap_or(2) }),
             verzeichnis,
-            nullpunkt,
-            springbar: isomedien || behaelter.split(',').any(|n| n == "matroska"),
+            nullpunkt: probe.format.nullpunkt(),
+            springbar: probe.format.isomedien() || probe.format.ist("matroska"),
         })
     }
 }
@@ -240,10 +231,35 @@ struct Probe {
     format: Format,
 }
 
+impl Probe {
+    /// Der erste Datenstrom, der Ton enthält
+    fn ton(&self) -> Option<&Strom> {
+        self.streams.iter().find(|s| s.codec_type.as_deref() == Some("audio") && s.channels.unwrap_or(0) > 0)
+    }
+}
+
 #[derive(Deserialize)]
 struct Format {
     format_name: Option<String>,
     start_time: Option<String>,
+}
+
+impl Format {
+    fn ist(&self, name: &str) -> bool {
+        self.format_name.as_deref().unwrap_or_default().split(',').any(|n| n == name)
+    }
+
+    fn isomedien(&self) -> bool {
+        self.ist("mp4") || self.ist("mov")
+    }
+
+    /// MP4 und MOV zählen ab ihrem eigenen Anfang, andere Behälter ab dem ersten Datenstrom.
+    fn nullpunkt(&self) -> Zeit {
+        match self.start_time.as_deref().and_then(|t| t.parse().ok()) {
+            Some(beginn) if !self.isomedien() => Zeit::aus_sekunden(beginn),
+            _ => Zeit::NULL,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -280,14 +296,55 @@ struct Beigabe {
 }
 
 fn probe(werkzeuge: &Werkzeuge, pfad: &Path, steuerung: &Steuerung) -> Ergebnis<Probe> {
+    if !pfad.is_file() {
+        return Err(Fehler::DateiFehlt(pfad.to_path_buf()));
+    }
+    let nicht_lesbar = |grund: String| Fehler::NichtLesbar { pfad: pfad.to_path_buf(), grund };
     let mut befehl = werkzeuge.ffprobe();
     befehl.args(["-show_streams", "-show_format", "-of", "json"]).arg(als_datei(pfad));
     let mut text = String::new();
-    zeilen(befehl, steuerung, |zeile| {
+    let gelesen = zeilen(befehl, steuerung, |zeile| {
         text.push_str(zeile);
         Ok(())
+    });
+    gelesen.map_err(|e| match e {
+        Fehler::Programm { meldung, .. } => nicht_lesbar(meldung),
+        sonst => sonst,
     })?;
-    serde_json::from_str(&text).map_err(|e| Fehler::NichtLesbar { pfad: pfad.to_path_buf(), grund: e.to_string() })
+    serde_json::from_str(&text).map_err(|e| nicht_lesbar(e.to_string()))
+}
+
+/// Liest eine Datei der Tonspur. Die Länge kommt aus den Paketen; was im Kopf steht, ist oft nur geschätzt.
+pub(crate) fn tondatei_lesen(werkzeuge: &Werkzeuge, pfad: &Path, steuerung: &Steuerung) -> Ergebnis<Tondatei> {
+    let nicht_lesbar = |grund: &str| Fehler::NichtLesbar { pfad: pfad.to_path_buf(), grund: grund.into() };
+    let probe = probe(werkzeuge, pfad, steuerung)?;
+    let ton = probe.ton().ok_or_else(|| nicht_lesbar("Die Datei enthält keinen Ton."))?;
+    let mut befehl = werkzeuge.ffprobe();
+    befehl
+        .args(["-select_streams", &ton.index.to_string(), "-show_entries", "packet=pts_time,duration_time"])
+        .args(["-of", "csv=p=0"])
+        .arg(als_datei(pfad));
+    let mut ende = 0f64;
+    zeilen(befehl, steuerung, |zeile| {
+        let mut felder = zeile.split(',').map(|f| f.parse::<f64>());
+        if let (Some(Ok(beginn)), Some(Ok(dauer))) = (felder.next(), felder.next()) {
+            ende = ende.max(beginn + dauer);
+        }
+        Ok(())
+    })?;
+    let nullpunkt = probe.format.nullpunkt();
+    let dauer = Zeit::aus_sekunden(ende) - nullpunkt;
+    if dauer <= Zeit::NULL {
+        return Err(nicht_lesbar("Die Datei enthält keinen Ton."));
+    }
+    Ok(Tondatei {
+        pfad: pfad.to_path_buf(),
+        strom: ton.index,
+        codec: ton.codec_name.clone().unwrap_or_default(),
+        kanaele: ton.channels.unwrap_or(2),
+        dauer,
+        nullpunkt,
+    })
 }
 
 fn bildformat(strom: &Strom) -> Option<Bildformat> {

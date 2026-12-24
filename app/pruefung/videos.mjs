@@ -40,8 +40,21 @@ export function eigenschaften(datei) {
   return JSON.parse(roh);
 }
 
-/** Der mittlere Pegel eines Abschnitts in Dezibel. */
-export function pegel(datei, ab, dauer) {
-  const lauf = spawnSync("ffmpeg", ["-hide_banner", "-ss", String(ab), "-t", String(dauer), "-i", datei, "-map", "0:a", "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+/** Der mittlere Pegel eines Abschnitts in Dezibel, auf Wunsch nur um eine Tonhöhe herum. */
+export function pegel(datei, ab, dauer, hertz) {
+  const enger = hertz ? `bandpass=f=${hertz}:w=40,bandpass=f=${hertz}:w=40,` : "";
+  const lauf = spawnSync("ffmpeg", ["-hide_banner", "-i", datei, "-map", "0:a", "-af", `atrim=${ab}:${ab + dauer},${enger}volumedetect`, "-f", "null", "-"], { encoding: "utf8" });
   return Number(/mean_volume: (-?[\d.]+|-inf)/.exec(lauf.stderr)?.[1].replace("-inf", "-Infinity"));
+}
+
+/** Musik für die Prüfung: ein gleichmäßiger Ton */
+export function musik(datei, dauer, hertz, kodierer = []) {
+  ffmpeg(["-f", "lavfi", "-i", `sine=frequency=${hertz}:duration=${dauer}:sample_rate=48000`, ...kodierer, datei]);
+  return datei;
+}
+
+/** Wie viel Weiß im unteren Fünftel eines Bildes steht, als Anteil; dort stehen die Untertitel. */
+export function weiss(datei, sekunde) {
+  const roh = ffmpeg(["-ss", String(sekunde), "-i", datei, "-frames:v", "1", "-vf", "crop=iw*0.9:ih/5:iw*0.05:ih*4/5,format=gray", "-f", "rawvideo", "-"]);
+  return roh.reduce((n, h) => n + (h > 240 ? 1 : 0), 0) / roh.length;
 }

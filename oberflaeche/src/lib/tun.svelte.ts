@@ -2,11 +2,15 @@
 // (app/src-tauri/src/menue.rs). `geht` sagt, ob es gerade wirkt; sonst ist Taste und Menüpunkt gesperrt.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { Altprojektstand } from "../vertrag/Altprojektstand";
 import type { Einstellungen } from "../vertrag/Einstellungen";
 import type { Sprung } from "../vertrag/Sprung";
+import type { Tonstand } from "../vertrag/Tonstand";
+import type { Tonwerte } from "../vertrag/Tonwerte";
 import { ohneEndung, dateiname } from "./form";
 import { befehl, fliessend, fragen } from "./huelle";
-import { projekteLesen, z, type Seite } from "./zustand.svelte";
+import { melden } from "./meldungen.svelte";
+import { projekteLesen, z, type Seite, type Textzeile } from "./zustand.svelte";
 
 export interface Tat {
   tu: () => unknown;
@@ -48,31 +52,54 @@ export async function originalSchliessen(): Promise<void> {
 }
 
 export async function clipWaehlen(id: string): Promise<void> {
-  z.clip = id;
+  z.waehlen("clip", id);
   const clip = z.projekt?.clips.find((c) => c.id === id);
   await filmZeigen();
   if (clip) springeZu(clip.ab);
 }
 
 export async function anfuegen(video: string): Promise<void> {
-  z.clip = (await befehl<string>("clip_einfuegen", { video, stelle: null, nach: null })) ?? z.clip;
+  const neu = await befehl<string>("clip_einfuegen", { video, stelle: null, nach: null });
+  if (neu) z.waehlen("clip", neu);
 }
 
-/** Legt mit diesen Videos ein neues Projekt an. */
+const OHNE_BILD = /\.(srt|vtt)$/i;
+
+/** Legt mit diesen Dateien ein neues Projekt an. */
 export async function neuMit(pfade: string[]): Promise<void> {
   const erstes = pfade[0];
   if (!erstes) return;
+  if (pfade.every((p) => OHNE_BILD.test(p))) return melden("Untertitel brauchen zuerst ein Video.");
   await befehl("projekt_neu", { name: ohneEndung(dateiname(erstes)) });
-  await befehl("videos_aufnehmen", { pfade });
+  await befehl("dateien_aufnehmen", { pfade });
 }
 
-/** Videos auf dem Fenster: im Schnitt kommen sie dazu, sonst entsteht ein neues Projekt. */
+/** Dateien auf dem Fenster: im Schnitt kommen sie dazu, sonst entsteht ein neues Projekt. */
 export const ablegen = (pfade: string[]) =>
-  z.seite === "schnitt" && z.projekt ? befehl("videos_aufnehmen", { pfade }) : neuMit(pfade);
+  z.seite === "schnitt" && z.projekt ? befehl("dateien_aufnehmen", { pfade }) : neuMit(pfade);
 
 export async function neuZuordnen(id: string): Promise<void> {
   const [pfad] = await fragen<string[]>("videos_waehlen", { mehrere: false });
   if (pfad) await befehl("video_zuordnen", { id, pfad });
+}
+
+/** Zeigt, wo die Datei eines Stücks der Tonspur jetzt liegt. */
+export async function tonZuordnen(id: string): Promise<void> {
+  const [pfad] = await fragen<string[]>("musik_waehlen", { mehrere: false });
+  if (pfad) await befehl("ton_zuordnen", { id, pfad });
+}
+
+export const tonAendern = (id: string, werte: Tonwerte, zug: string) => fliessend("ton_aendern", { id, werte, zug });
+
+export function zeileWaehlen(zeile: Textzeile): void {
+  z.waehlen("untertitel", zeile.id);
+  springeZu(zeile.von);
+}
+
+export async function zeileSchreiben(id: string, text: string): Promise<void> {
+  z.schreibt = null;
+  if (!text.trim()) z.wahl = null;
+  await befehl("untertitel_text", { id, text });
 }
 
 export async function gehe(seite: Seite): Promise<void> {
@@ -87,11 +114,18 @@ async function vollbild(an: boolean): Promise<void> {
   await getCurrentWindow().setFullscreen(an);
 }
 
-const imSchnitt = () => z.seite === "schnitt" && z.projekt !== null && !z.exportblatt;
+const imSchnitt = () => z.seite === "schnitt" && z.projekt !== null && !z.exportblatt && !z.frueher;
 const hatClips = () => imSchnitt() && z.projekt!.clips.length > 0;
 const zeigtBild = () => hatClips() || (imSchnitt() && z.lage.original !== null);
 const imOriginal = () => imSchnitt() && z.original !== null && z.lage.original === z.original.video;
 const markiert = () => imSchnitt() && z.original !== null && z.original.aus > z.original.ein;
+const imTon = (t: Tonstand) => !z.lage.original && z.lage.zeit > t.ab && z.lage.zeit < t.ab + t.bis - t.von;
+/** Das Video, dessen Gesprochenes sich erkennen lässt */
+export const horchbar = () => {
+  const video = imSchnitt() && z.erkennt && z.zuSehen ? z.video(z.zuSehen) : undefined;
+  return video?.stand.art === "bereit" && video.stand.ton ? video : undefined;
+};
+export const wirdErkannt = () => z.erkennungen.find((e) => e.video === z.zuSehen);
 const mitteImClip = () => {
   const c = z.unterDemKopf;
   return hatClips() && !z.lage.original && c !== null && z.lage.zeit > c.ab;
@@ -120,21 +154,74 @@ const taten = {
     geht: () => hatClips() && z.projekt!.plan !== null,
   },
   spielen: { tu: () => befehl("spielen", { an: !z.lage.laeuft }), geht: zeigtBild },
+  musik_dazu: {
+    tu: async () => {
+      const pfade = await fragen<string[]>("musik_waehlen", { mehrere: true });
+      if (!pfade.length) return;
+      const neue = await befehl<string[]>("musik_aufnehmen", { pfade });
+      if (neue?.[0]) z.waehlen("ton", neue[0]);
+    },
+    geht: hatClips,
+  },
+  untertitel_laden: {
+    tu: async () => {
+      const [pfad] = await fragen<string[]>("untertitel_waehlen");
+      if (!pfad) return;
+      z.reiter = "untertitel";
+      await befehl("untertitel_laden", { pfad, video: null });
+    },
+    geht: zeigtBild,
+  },
+  untertitel_neu: {
+    tu: async () => {
+      const neu = await befehl<string>("untertitel_neu");
+      if (!neu) return;
+      z.waehlen("untertitel", neu);
+      z.schreibt = neu;
+    },
+    geht: () => zeigtBild() && z.schreibt === null,
+  },
+  untertitel_erkennen: {
+    tu: () => befehl("untertitel_erkennen", { video: z.zuSehen }),
+    geht: () => horchbar() !== undefined && !wirdErkannt(),
+  },
+  videoton: {
+    tu: () => befehl("videoton", { an: z.projekt!.videoton_aus }),
+    geht: hatClips,
+  },
+  altprojekte: {
+    tu: async () => {
+      const ordner = await fragen<string | null>("ordner_waehlen", { ab: z.filme });
+      const projekte = ordner && (await befehl<Altprojektstand[]>("altprojekte", { ordner }));
+      if (ordner && projekte) z.frueher = { ordner, projekte };
+    },
+    geht: () => z.frueher === null && !z.exportblatt,
+  },
   teilen: {
     tu: async () => {
-      z.clip = (await befehl<string>("clip_teilen")) ?? z.clip;
+      if (z.stueck) z.waehlen("ton", (await befehl<string>("ton_teilen", { id: z.stueck.id })) ?? z.stueck?.id);
+      else z.waehlen("clip", (await befehl<string>("clip_teilen")) ?? z.clip);
     },
-    geht: mitteImClip,
+    geht: () => (z.stueck ? imSchnitt() && imTon(z.stueck) : mitteImClip()),
   },
   entfernen: {
     tu: async () => {
-      const clips = z.projekt?.clips ?? [];
-      const platz = clips.findIndex((c) => c.id === z.clip);
-      const danach = clips[platz + 1] ?? clips[platz - 1];
-      await befehl("clip_entfernen", { id: z.clip });
-      z.clip = danach?.id ?? null;
+      const { art, id } = z.wahl!;
+      if (art === "ton") {
+        await befehl("ton_entfernen", { id });
+        z.wahl = null;
+      } else if (art === "untertitel") {
+        await befehl("untertitel_entfernen", { id });
+        z.wahl = null;
+      } else {
+        const clips = z.projekt?.clips ?? [];
+        const platz = clips.findIndex((c) => c.id === id);
+        const danach = clips[platz + 1] ?? clips[platz - 1];
+        await befehl("clip_entfernen", { id });
+        z.waehlen("clip", danach?.id);
+      }
     },
-    geht: () => hatClips() && z.gewaehlt !== null,
+    geht: () => imSchnitt() && (z.gewaehlt !== null || z.stueck !== null || (z.wahl?.art === "untertitel" && z.schreibt === null)),
   },
   schnitt_zurueck: { tu: () => springen({ art: "schnitt", vor: false }), geht: zeigtBild },
   schnitt_vor: { tu: () => springen({ art: "schnitt", vor: true }), geht: zeigtBild },
@@ -160,7 +247,7 @@ const taten = {
       const { video, ein, aus } = z.original!;
       const neu = await befehl<string>("clip_einfuegen", { video, stelle: [ein, aus], nach: z.clip });
       if (!neu) return;
-      z.clip = neu;
+      z.waehlen("clip", neu);
       if (z.original) z.original = { ...z.original, ein: 0, aus: 0 };
     },
     geht: markiert,
@@ -191,7 +278,10 @@ export function tu(name: Tatname): void {
   if (geht(name)) void alle[name]?.tu();
 }
 
-const imTextfeld = () => document.activeElement instanceof HTMLInputElement && document.activeElement.type === "text";
+const imTextfeld = () => {
+  const e = document.activeElement;
+  return e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && e.type === "text");
+};
 
 export function ausDemMenue(name: string): void {
   // Widerrufen meint im Textfeld das Getippte.
@@ -204,8 +294,9 @@ export function ausDemMenue(name: string): void {
 export function menuestand(): { gesperrt: string[]; haken: string[] } {
   const haken = [`thema_${z.einstellungen.thema}`];
   if (z.einstellungen.schmal) haken.push("schmal");
+  if (z.projekt && !z.projekt.videoton_aus) haken.push("videoton");
   // Im Textfeld bleiben Widerrufen und Wiederholen immer frei.
-  const immer = new Set(z.exportblatt || z.seite === "projekte" ? ["zurueck", "vor"] : []);
+  const immer = new Set(z.exportblatt || z.seite === "projekte" || z.schreibt !== null ? ["zurueck", "vor"] : []);
   const gesperrt = Object.keys(taten).filter((n) => !immer.has(n) && !geht(n as Tatname));
   return { gesperrt, haken };
 }
@@ -232,7 +323,7 @@ const TASTEN: Record<string, Tatname> = {
 };
 
 export function taste(e: KeyboardEvent): void {
-  if (e.metaKey || e.ctrlKey || e.altKey || imTextfeld() || z.exportblatt) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || imTextfeld() || z.exportblatt || z.frueher) return;
   const zeichen = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (zeichen === "Escape") {
     if (z.vollbild) void vollbild(false);
@@ -240,6 +331,7 @@ export function taste(e: KeyboardEvent): void {
     return e.preventDefault();
   }
   // Auf einer angewählten Taste löst die Eingabetaste diese aus.
+  if ((zeichen === "Enter" || zeichen === " ") && document.activeElement instanceof HTMLSelectElement) return;
   if (zeichen === "Enter" && document.activeElement instanceof HTMLButtonElement) return;
   const name = TASTEN[(e.shiftKey ? "shift+" : "") + zeichen];
   if (!name || z.seite !== "schnitt") return;

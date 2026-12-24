@@ -13,7 +13,7 @@
 html, body, #app { margin: 0; height: 100%; }
 /* Der Grund ist durchsichtig: Unter dem Fenster liegt das Bild des Players (Grund.svelte) */
 body { overflow: hidden; background: transparent; cursor: default; color: var(--tv-text); font-family: var(--tv-schrift); font-size: var(--tv-gr-klein); line-height: 1.35; user-select: none; -webkit-user-select: none; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 600; }
 .zahl { white-space: nowrap; }
 .leise { color: var(--tv-text-2); }
@@ -90,7 +90,7 @@ h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 600; }
 .neben { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .rollen { overflow-y: auto; min-height: 0; padding: 0.75rem 0.7rem; }
 .werte { display: grid; gap: 0.8rem; align-content: start; }
-.wert { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); align-items: center; gap: 0.4rem; }
+.wert { display: grid; grid-template-columns: 5.1rem minmax(0, 1fr); align-items: center; gap: 0.4rem; }
 .zaehler { display: grid; grid-template-columns: var(--tv-hoehe) minmax(0, 1fr) var(--tv-hoehe); gap: 3px; align-items: center; padding: 3px; text-align: center; font-weight: 600; font-size: 1rem; } .zaehler .taste { height: 1.75rem; width: 100%; min-width: 0; }
 .kennzahlen { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
 .kennzahl { padding: 0.45rem 0.65rem 0.5rem; background-color: var(--tv-karte); } .kennzahl b { display: block; font-size: 1.12rem; font-weight: 600; }
@@ -114,6 +114,42 @@ h1, h2, h3, p { margin: 0; font-size: inherit; font-weight: 600; }
 .griff::after { content: ""; position: absolute; top: 50%; left: 2px; width: 5px; height: 1.7rem; margin-top: -0.2rem; border-radius: 2px; background-color: var(--tv-akzent); background-image: var(--lk-haupt-bild); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); opacity: 0; } .clip:hover .griff::after, .gewaehlt .griff::after { opacity: 1; }
 .zeiger { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--tv-gefahr); z-index: 5; pointer-events: none; } .zeiger::before { content: ""; position: absolute; top: 0; left: -5px; width: 12px; height: 14px; border-radius: 2px 2px 6px 6px; background-color: inherit; background-image: var(--lk-balken-bild); }
 .zeiger.ruhig { background: var(--tv-text-3); }
+
+/* Spuren über und unter den Clips */
+.textspur { height: 1.9rem; } .spurkopf .ohne { margin-right: 0.3rem; }
+.text, .lied { position: absolute; overflow: hidden; border-radius: var(--tv-ecke-klein); cursor: grab; background-color: var(--lk-kappe); background-image: var(--lk-kappe-bild); box-shadow: var(--lk-kappe-schatten); color: var(--lk-kappe-schrift); font-size: var(--tv-gr-marke); font-weight: 500; }
+.text { top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 0.45rem; }
+.lied { color: var(--tv-art-musik); } .lied canvas { position: absolute; top: 0; height: 100%; display: block; }
+.lied .name { position: absolute; left: 0; top: 0; bottom: 0; display: flex; align-items: center; max-width: 100%; padding: 0 0.6rem; background-color: var(--lk-kappe); color: var(--lk-kappe-schrift); }
+:is(.text, .lied).gewaehlt { background-color: var(--tv-akzent); background-image: var(--lk-haupt-bild); color: var(--tv-akzent-text); font-weight: 600; }
+.lied.gewaehlt .name { background-color: var(--tv-akzent); color: var(--tv-akzent-text); } .lied.leer .name { color: var(--tv-gefahr); } .lied.gewaehlt.leer .name { color: var(--tv-akzent-text); }
+:is(.text, .lied) .griff { width: 6px; } :is(.text, .lied) .griff::after { display: none; }
+
+/* Untertitel im Bild, dieselben Maße wie im Export (kern/src/einbrennen.rs, app/src-tauri/src/schrift.rs) */
+.textflaeche { position: absolute; inset: 0; container-type: size; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.untertitel { position: absolute; inset: auto 8% 6%; text-align: center; white-space: pre-line; color: #fff; font-size: 4.6cqmin; font-weight: 600; line-height: 1.2; text-shadow: 0 0 0.16em #000, 0 0.04em 0.12em #000; }
+
+/* Rechte Tafel: wer gewählt ist, und die Liste der Untertitel */
+.wer { display: flex; align-items: center; gap: 0.5rem; min-width: 0; min-height: 1.4rem; } .wer b { font-weight: 600; flex: none; max-width: 100%; }
+.werte .hinweis { display: grid; justify-items: start; gap: 0.5rem; }
+.untertitelliste { display: grid; grid-template-rows: auto minmax(0, 1fr) 1.6rem; gap: 0.5rem; padding: 0.6rem; min-height: 0; }
+.zeilen { overflow-y: auto; padding: 0.35rem; min-height: 0; display: grid; align-content: start; }
+.zeile { display: grid; grid-template-columns: 3.1rem minmax(0, 1fr); gap: 0.4rem; width: 100%; padding: 0.35rem 0.45rem; border: 0; border-radius: var(--tv-ecke); background: transparent; color: var(--tv-text-2); text-align: left; cursor: pointer; }
+.zeile .zahl { color: var(--tv-text-3); } .zeile .wortlaut { white-space: pre-line; overflow-wrap: anywhere; min-height: 1.35em; }
+.zeile:hover, .zeile:focus-visible { background: var(--lk-nav-hover); outline: 0; } .zeile.gewaehlt { background: var(--lk-wahl); color: var(--tv-text); }
+.zeile.jetzt { background: rgba(var(--tv-akzent-rgb), 0.18); color: var(--tv-text); font-weight: 600; } .zeile.jetzt .zahl { color: var(--tv-akzent); }
+.zeile textarea { width: 100%; padding: 0.1rem 0.35rem; margin: -0.1rem 0; border: 0; outline: 0; resize: none; overflow: hidden; line-height: 1.35; user-select: text; -webkit-user-select: text; color: var(--tv-text); }
+.untertitelliste .leer { min-height: 6rem; }
+/* Niedriges Fenster: Was hier wegfällt, steht auch unter Aktivitäten */
+@media (max-height: 799px) { .untertitelliste { grid-template-rows: auto minmax(0, 1fr); } .untertitelliste > .stand { display: none; } .untertitelliste .leer { min-height: 3rem; } }
+
+/* Frühere Projekte ankreuzen, Anbindung */
+.auswahl { display: grid; align-content: start; gap: 0.5rem; padding: 1rem; overflow-y: auto; min-height: 0; }
+.ankreuzen { display: grid; grid-template-columns: auto minmax(0, 1fr) 5rem 4rem; align-items: center; gap: 0.2rem 0.7rem; padding: 0.6rem 0.8rem; border: 0; text-align: left; cursor: pointer; }
+.ankreuzen > .zahl { text-align: right; } .ankreuzen .breit { grid-column: 2 / -1; } .ankreuzen[aria-checked="true"] i { color: var(--tv-akzent); } .ankreuzen:disabled { opacity: 0.6; cursor: default; }
+.ankreuzen:hover:not(:disabled), .ankreuzen:focus-visible { background-color: var(--tv-karte-2); outline: 0; } .blatt footer { align-items: center; }
+.lampe { width: 0.6rem; height: 0.6rem; border-radius: 50%; flex: none; background: var(--tv-text-3); } .lampe.an { background: var(--tv-erfolg); } .lampe.aus { background: var(--tv-gefahr); }
+.auswahlfeld { appearance: none; -webkit-appearance: none; min-width: 14rem; text-align: left; }
 
 /* Original mit den behaltenen Stellen */
 .ganz { position: relative; overflow: hidden; cursor: pointer; background: #000; box-shadow: var(--lk-mulde-schatten); }

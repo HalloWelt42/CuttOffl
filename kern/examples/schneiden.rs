@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let quellen = quellen_lesen(&werkzeuge, &projekt, &steuerung)?;
     let gelesen = beginn.elapsed();
     let plan = planen(&projekt, &quellen)?;
-    rendern(&werkzeuge, &projekt, &quellen, Path::new(ziel), &steuerung)?;
+    rendern(&werkzeuge, &projekt, &quellen, Path::new(ziel), &|_| Ok(Vec::new()), &steuerung)?;
     println!("{} Bilder, davon {} kopiert", plan.bilder(), plan.kopierte_bilder());
     println!("{:.2} s lesen, {:.2} s rendern", gelesen.as_secs_f64(), (beginn.elapsed() - gelesen).as_secs_f64());
     plan.grund.iter().chain(&plan.hinweise).for_each(|text| println!("{text}"));

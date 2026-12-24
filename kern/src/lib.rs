@@ -2,11 +2,16 @@
 //!
 //! - [`zeit`]: Zeitpunkte in Mikrosekunden, ab Beginn der Quelle
 //! - [`schnittliste`]: das Projekt des Nutzers: Quellen, Clips, Ausgabe, und was man damit tun kann
+//! - [`untertitel`]: Zeilen je Video, ihr Platz im Film, SRT lesen und schreiben
+//! - [`tonspur`]: Musik und anderer Ton unter dem Film
 //! - [`quelle`]: was in einer Videodatei steckt, samt Verzeichnis aller Bilder
 //! - [`plan`]: rechnet aus Schnittliste und Quellen aus, welche Bilder kopiert und welche neu gerechnet werden
+//! - [`uebernahme`]: Projekte der früheren Fassung lesen, die im Browser lief
 //! - [`verlauf`]: das Projekt samt Rückgängig und Wiederholen
 //! - [`ansicht`]: Vorschaubilder, Tonpegel und Vorschaukopien; was die Oberfläche von einer Quelle zeigt
+//! - [`sprache`]: Gesprochenes in Untertitel verwandeln; wer zuhört, bestimmt der Aufrufer
 //! - [`rendern`]: führt den Plan aus
+//! - [`einbrennen`]: Untertitel fest im Bild
 //! - `ton`: eine Tonspur über alle Clips, auf das Abtastmuster genau so lang wie das Bild
 //! - `kodierer`: welche Kodierer das beiliegende FFmpeg hat und wie Qualität bei ihnen heißt
 //! - `mp4`: Stücke lesen und zu einer Datei verbinden, ohne ein Bild anzufassen
@@ -17,6 +22,7 @@
 
 pub mod ansicht;
 pub mod auftrag;
+pub mod einbrennen;
 pub mod fehler;
 mod kodierer;
 mod mp4;
@@ -25,7 +31,11 @@ pub mod programm;
 pub mod quelle;
 pub mod rendern;
 pub mod schnittliste;
+pub mod sprache;
 pub mod steuerung;
 mod ton;
+pub mod tonspur;
+pub mod uebernahme;
+pub mod untertitel;
 pub mod verlauf;
 pub mod zeit;

@@ -2,15 +2,44 @@
 // als Angabe legt sie dort Bilder ab.
 //
 //   node app/pruefung/ansichten.mjs [Ordner]
-import { mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { App, bis, ordner, warten } from "./stand.mjs";
-import { erzeugen } from "./videos.mjs";
+import { erzeugen, musik } from "./videos.mjs";
 
 const wo = ordner();
 const ziel = process.argv[2];
 if (ziel) mkdirSync(ziel, { recursive: true });
 mkdirSync(join(wo, "videos"));
+mkdirSync(join(wo, "daten"));
+// Dort antwortet niemand; so ist auch die längste Meldung zu sehen.
+writeFileSync(join(wo, "daten/leitstelle.json"), JSON.stringify({ adresse: "http://127.0.0.1:9", modell: "ohr" }));
+writeFileSync(join(wo, "daten/leitstelle.schluessel"), "geheim");
+writeFileSync(join(wo, "videos/Anreise.srt"), ["Endlich raus aus der Stadt", "Hinten rauscht schon der Bach", "Unsere Hütte, endlich ohne Netz und ohne Termine", "Der erste Kaffee"]
+  .map((t, i) => `${i + 1}\n00:00:${String(i * 3 + 1).padStart(2, "0")},000 --> 00:00:${String(i * 3 + 3).padStart(2, "0")},500\n${t}\n`).join("\n"));
+const lieder = [musik(join(wo, "videos/Lagerfeuer am See mit sehr langem Namen.m4a"), 14, 330), musik(join(wo, "videos/Wind.wav"), 6, 200)];
+
+function frueheresAnlegen() {
+  const alt = join(wo, "alt");
+  for (const n of ["db", "originals"]) mkdirSync(join(alt, n), { recursive: true });
+  copyFileSync(join(wo, "videos/Anreise.mp4"), join(alt, "originals/ab.mp4"));
+  const db = new DatabaseSync(join(alt, "db/cuttoffl.db"));
+  db.exec(`CREATE TABLE files (id TEXT, original_name TEXT, stored_name TEXT, path TEXT, video_codec TEXT, transcript_path TEXT);
+    CREATE TABLE projects (id TEXT, name TEXT, source_file_id TEXT, edl_json TEXT, updated_at TEXT);
+    INSERT INTO files VALUES ('v', 'See.mp4', 'ab.mp4', '/app/data/originals/ab.mp4', 'h264', NULL), ('w', 'Weg.mp4', 'cd.mp4', '/x/cd.mp4', 'h264', NULL)`);
+  const eintrag = db.prepare("INSERT INTO projects VALUES (?, ?, ?, ?, ?)");
+  const schnitt = JSON.stringify({ timeline: [{ id: "x", src_start: 1, src_end: 4 }] });
+  eintrag.run("1", "Urlaub", "v", schnitt, "2026-01-02");
+  eintrag.run("2", "Ein Projekt mit einem wirklich sehr langen Namen, der nirgends hineinpasst und kein Ende nimmt", "w", schnitt, "2026-01-01");
+  db.close();
+  return alt;
+}
+const filme = [
+  erzeugen(join(wo, "videos/Anreise.mp4"), { bilder: 400 }),
+  erzeugen(join(wo, "videos/Ein Tag mit sehr langem Dateinamen am See.mp4"), { bilder: 250 }),
+];
+const alt = frueheresAnlegen();
 const app = await new App(wo).starten();
 
 /** Was aus seinem Kasten läuft: Wörter mit Auslassungspunkten dürfen das, alles andere nicht. */
@@ -18,7 +47,7 @@ const SUCHE = `(() => {
   const funde = [];
   const name = (e) => e.className?.toString().slice(0, 40) + " " + (e.title || e.textContent).trim().slice(0, 40);
   if (document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight) funde.push("die Seite rollt");
-  for (const e of document.querySelectorAll("button, .etikett, .wert, .zaehler, .kennzahl, .option, .einstellung, .eintrag, .pult, .kopf, .tafelkopf, .fuss, .kuerzel div, .schritte li, .schiene, h1, h2")) {
+  for (const e of document.querySelectorAll("button, .etikett, .wert, .zaehler, .kennzahl, .option, .einstellung, .eintrag, .pult, .kopf, .tafelkopf, .fuss, .kuerzel div, .schritte li, .wer, .ankreuzen, .untertitelliste, .zeile, .spurkopf > div, .tabs, .schiene, h1, h2")) {
     const s = getComputedStyle(e), r = e.getBoundingClientRect();
     if (!r.width || e.closest(".kurz, .clip, .markiert, .band")) continue;
     if (e.scrollWidth > e.clientWidth + 1 && s.overflow !== "auto" && s.display !== "inline") funde.push("zu breit: " + name(e));
@@ -37,11 +66,15 @@ const seite = (name) => app.klick(`.punktzeile[title="${name}"]`);
 const SEITEN = {
   projekte: () => seite("Projekte"),
   schnitt: () => seite("Schnitt"),
+  untertitel: async () => { await app.klick(".neben .tabs button:last-child"); await app.befehl("springen", { sprung: { art: "zu", zeit: 8_000_000 } }); },
+  musik: () => app.js('(() => { const e = document.querySelector(".lied"), r = e.getBoundingClientRect(); return [r.x + 40, r.y + 8]; })()').then(([x, y]) => app.maus({ x, y })),
+  clip: () => app.mitte(".clip:nth-child(2) .schild").then((p) => app.maus(p)),
   original: async () => { await seite("Schnitt"); await app.klick(".videoknopf"); },
   export: async () => { await app.klick('[data-tut="original_zu"]'); await app.menue("export"); },
   exporte: async () => { await app.klick('.blatt [title="Schließen (Esc)"]'); await seite("Exporte"); },
   einstellungen: () => seite("Einstellungen"),
-  hilfe: () => seite("Hilfe"),
+  frueher: async () => { await app.waehle(alt); await app.menue("altprojekte"); await bis("frühere Projekte", () => app.js('!!document.querySelector(".ankreuzen")')); },
+  hilfe: async () => { await app.klick('.blatt [title="Schließen (Esc)"]'); await seite("Hilfe"); },
 };
 const einstellen = async (werte) => {
   await app.befehl("einstellungen_setzen", { werte: { thema: "dunkel", schrift: 0, schmal: false, exportordner: null, ...werte } });
@@ -50,15 +83,17 @@ const einstellen = async (werte) => {
 
 let funde = 0;
 try {
-  await app.befehl("videos_aufnehmen", { pfade: [
-    erzeugen(join(wo, "videos/Anreise.mp4"), { bilder: 400 }),
-    erzeugen(join(wo, "videos/Ein Tag mit sehr langem Dateinamen am See.mp4"), { bilder: 250 }),
-  ] });
+  await app.befehl("videos_aufnehmen", { pfade: filme });
   await bis("zwei Clips", () => app.js('document.querySelectorAll(".clip").length === 2'));
   await app.befehl("springen", { sprung: { art: "zu", zeit: 6_000_000 } });
   await warten(100);
   await app.taste("s");
   await bis("drei Clips", () => app.js('document.querySelectorAll(".clip").length === 3'));
+  await app.befehl("springen", { sprung: { art: "zu", zeit: 2_000_000 } });
+  await app.befehl("musik_aufnehmen", { pfade: lieder });
+  await app.befehl("springen", { sprung: { art: "zu", zeit: 5_000_000 } });
+  await app.befehl("musik_aufnehmen", { pfade: [lieder[1]] });
+  await bis("drei Stücke Musik", () => app.js('document.querySelectorAll(".lied canvas").length === 3'));
   await app.befehl("exportieren", { name: "Mein Film", ordner: null });
   await bis("exportiert", () => app.js('!!document.querySelector(".fuss [title=\\"Im Finder zeigen\\"]")'));
   for (const [breite, hoehe] of [[1440, 900], [1080, 680]])

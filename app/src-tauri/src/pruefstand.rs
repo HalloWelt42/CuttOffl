@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::mpsc;
+use std::path::PathBuf;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, LogicalSize, Manager};
 
@@ -37,7 +38,21 @@ enum Auftrag {
         x: f64,
         y: f64,
     },
+    /// Schreibt den Ton der Vorschau in eine Datei.
+    Tonprobe {
+        ziel: PathBuf,
+    },
+    /// Der nächste Dialog zum Wählen von Dateien antwortet das hier, ohne aufzugehen.
+    Waehle {
+        pfade: Vec<PathBuf>,
+    },
     Beenden,
+}
+
+static GEWAEHLT: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+pub fn gewaehlt() -> Option<Vec<PathBuf>> {
+    GEWAEHLT.lock().unwrap().take()
 }
 
 #[derive(Deserialize)]
@@ -102,7 +117,22 @@ fn ausfuehren(app: &AppHandle, auftrag: Auftrag) -> Value {
                 Value::Null
             }
             Auftrag::Maus { griff, x, y } => {
+                // Drückt gerade jemand die echte Maustaste, hält WebKit auch die künstliche für gedrückt, und das Drücken
+                // oder Loslassen ginge verloren. Dann versucht es die Prüfung gleich noch einmal.
+                let belegt = objc2_app_kit::NSEvent::pressedMouseButtons() != 0;
+                if belegt && !matches!(griff, Griff::Ziehen) {
+                    return drop(hin.send(json!({ "belegt": true })));
+                }
                 crate::mac::maus(&fenster, griff, x, y);
+                Value::Null
+            }
+            Auftrag::Tonprobe { ziel } => {
+                return crate::vorschau::tonprobe(&ziel, move |fehler| {
+                    let _ = hin.send(fehler.map_or(Value::Null, |f| json!({ "fehler": f })));
+                });
+            }
+            Auftrag::Waehle { pfade } => {
+                *GEWAEHLT.lock().unwrap() = Some(pfade);
                 Value::Null
             }
             Auftrag::Player => crate::vorschau::pruefen(),

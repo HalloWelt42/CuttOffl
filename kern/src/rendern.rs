@@ -1,14 +1,18 @@
 //! Führt einen Plan aus. Alles entsteht in einem eigenen Ordner neben dem Ziel; erst eine geprüfte, vollständige Datei
 //! bekommt den gewünschten Namen. Nach Abbruch oder Fehler bleibt nichts liegen.
 
+use crate::einbrennen::{Einblendungen, Maler};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kodierer::Kodierer;
 use crate::mp4::{self, Bildspur, Bildstueck, Film, Spur, Tonspur};
 use crate::plan::{planen, Abschnitt, Art, Plan, Quellen, Stueck, Ziel};
 use crate::programm::{als_datei, mit_bilderzahl, Werkzeuge};
 use crate::quelle::Quelldatei;
-use crate::schnittliste::Projekt;
+use crate::schnittliste::{Projekt, Tonwahl, Untertitelwahl};
 use crate::steuerung::{Schritt, Steuerung};
+use crate::ton;
+use crate::tonspur::{Tondatei, Tonstueck};
+use crate::untertitel;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,6 +34,7 @@ pub(crate) struct Lauf<'a> {
     pub werkzeuge: &'a Werkzeuge,
     pub plan: &'a Plan,
     pub quellen: &'a Quellen,
+    pub tonspur: &'a ton::Stuecke,
     pub steuerung: &'a Steuerung,
 }
 
@@ -44,18 +49,31 @@ pub fn quellen_lesen(werkzeuge: &Werkzeuge, projekt: &Projekt, steuerung: &Steue
     Ok(gelesen)
 }
 
-/// Rendert das Projekt nach `ziel` und gibt den Pfad zurück. Überschreibt nie eine vorhandene Datei.
+/// Wo die Untertitel liegen, wenn sie als eigene Datei neben den Film kommen: gleicher Name, andere Endung.
+pub fn untertiteldatei(film: &Path) -> PathBuf {
+    film.with_extension("srt")
+}
+
+/// Rendert das Projekt nach `ziel` und gibt den Pfad zurück. Überschreibt nie eine vorhandene Datei. `maler` malt die
+/// Untertitel, die fest ins Bild kommen.
 pub fn rendern(
     werkzeuge: &Werkzeuge,
     projekt: &Projekt,
     quellen: &Quellen,
     ziel: &Path,
+    maler: &Maler,
     steuerung: &Steuerung,
 ) -> Ergebnis<PathBuf> {
-    if ziel.exists() {
-        return Err(Fehler::ZielVorhanden(ziel.to_path_buf()));
+    let zeilen = match projekt.ausgabe.untertitel {
+        Untertitelwahl::Datei => untertitel::im_film(&projekt.clips, &projekt.untertitel),
+        _ => Vec::new(),
+    };
+    let textziel = (!zeilen.is_empty()).then(|| untertiteldatei(ziel));
+    if let Some(vorhanden) = [Some(ziel), textziel.as_deref()].into_iter().flatten().find(|z| z.exists()) {
+        return Err(Fehler::ZielVorhanden(vorhanden.to_path_buf()));
     }
     steuerung.melden(Schritt::Vorbereiten, 0.0);
+    let tonspur = tonspur_lesen(werkzeuge, projekt, steuerung)?;
     let plan = planen(projekt, quellen)?;
     let kodierer = Kodierer::suchen(werkzeuge, steuerung)?;
     let angaben = kodierer.bild(plan.codec, plan.farbtiefe, projekt.ausgabe.qualitaet)?;
@@ -65,12 +83,13 @@ pub fn rendern(
     };
     let werkstatt = tempfile::Builder::new().prefix(".cuttoffl-").tempdir_in(ordner).map_err(Fehler::datei(ordner))?;
 
-    let lauf = Lauf { werkzeuge, plan: &plan, quellen, steuerung };
-    let stuecke = bilder_rechnen(&lauf, &angaben, werkstatt.path())?;
+    let lauf = Lauf { werkzeuge, plan: &plan, quellen, tonspur: &tonspur, steuerung };
+    let texte = Einblendungen::malen(&plan, quellen, maler, werkstatt.path())?;
+    let stuecke = bilder_rechnen(&lauf, &angaben, texte.as_ref(), werkstatt.path())?;
     let tondatei = werkstatt.path().join("ton.m4a");
     let ton_melden = |anteil| steuerung.melden(Schritt::Ton, BIS_BILD + (BIS_TON - BIS_BILD) * anteil);
-    let hat_ton = projekt.ausgabe.ton
-        && crate::ton::rechnen(&lauf, &kodierer, projekt.ausgabe.ton_datenrate, &tondatei, ton_melden)?;
+    let hat_ton = projekt.ausgabe.ton != Tonwahl::Ohne
+        && ton::rechnen(&lauf, &kodierer, &projekt.ausgabe, &tondatei, ton_melden)?;
     let ton = if hat_ton { Some(Tonspur { spur: mp4::lesen(&tondatei, b"soun")?, datei: tondatei }) } else { None };
 
     let film = Film { bild: bildspur(&plan, quellen, stuecke)?, ton, behaelter: projekt.ausgabe.behaelter };
@@ -79,18 +98,51 @@ pub fn rendern(
         steuerung.melden(Schritt::Verbinden, BIS_TON + (1.0 - BIS_TON) * anteil)
     })?;
     steuerung.weiter()?;
-    // Ein zweiter Name statt eines Umbenennens: das schlägt fehl, wenn es das Ziel inzwischen gibt.
-    match std::fs::hard_link(&fertig, ziel) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(Fehler::ZielVorhanden(ziel.into())),
-        // Manche Netzlaufwerke und USB-Platten kennen keine zweiten Namen.
-        Err(_) if !ziel.exists() => std::fs::rename(&fertig, ziel).map_err(Fehler::datei(ziel))?,
-        Err(e) => return Err(Fehler::datei(ziel)(e)),
+    if let Some(textziel) = &textziel {
+        let datei = werkstatt.path().join("untertitel");
+        let srt = untertitel::srt_schreiben(zeilen.iter().map(|z| &z.zeile));
+        std::fs::write(&datei, srt).map_err(Fehler::datei(&datei))?;
+        ablegen(&datei, textziel)?;
     }
+    ablegen(&fertig, ziel).inspect_err(|_| {
+        // Untertitel ohne Film nützen niemandem; diese Datei ist eben erst entstanden.
+        let _ = textziel.as_deref().map(std::fs::remove_file);
+    })?;
     Ok(ziel.to_path_buf())
 }
 
-fn bilder_rechnen(lauf: &Lauf, angaben: &[String], werkstatt: &Path) -> Ergebnis<Vec<(PathBuf, Spur)>> {
+/// Gibt einer fertigen Datei ihren Namen. Ein zweiter Name statt eines Umbenennens: das schlägt fehl, wenn es das Ziel
+/// inzwischen gibt.
+fn ablegen(fertig: &Path, ziel: &Path) -> Ergebnis<()> {
+    match std::fs::hard_link(fertig, ziel) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Fehler::ZielVorhanden(ziel.into())),
+        // Manche Netzlaufwerke und USB-Platten kennen keine zweiten Namen.
+        Err(_) if !ziel.exists() => std::fs::rename(fertig, ziel).map_err(Fehler::datei(ziel)),
+        Err(e) => Err(Fehler::datei(ziel)(e)),
+    }
+}
+
+/// Was von der Tonspur im Film zu hören ist, samt den Angaben zu den Dateien.
+fn tonspur_lesen(
+    werkzeuge: &Werkzeuge,
+    projekt: &Projekt,
+    steuerung: &Steuerung,
+) -> Ergebnis<Vec<(Tonstueck, Tondatei)>> {
+    if projekt.ausgabe.ton == Tonwahl::Ohne {
+        return Ok(Vec::new());
+    }
+    let dauer = projekt.dauer();
+    let hoerbar = projekt.tonspur.iter().filter_map(|s| s.im_film(dauer));
+    hoerbar.map(|s| Tondatei::lesen(werkzeuge, &s.pfad, steuerung).map(|datei| (s, datei))).collect()
+}
+
+fn bilder_rechnen(
+    lauf: &Lauf,
+    angaben: &[String],
+    texte: Option<&Einblendungen>,
+    werkstatt: &Path,
+) -> Ergebnis<Vec<(PathBuf, Spur)>> {
     let Lauf { plan, steuerung, .. } = *lauf;
     let aufwand = |s: &Stueck| s.bilder.len() as f64 * if s.art == Art::Kopieren { AUFWAND_KOPIEREN } else { 1.0 };
     let gesamt: f64 = plan.stuecke.iter().map(aufwand).sum();
@@ -98,7 +150,9 @@ fn bilder_rechnen(lauf: &Lauf, angaben: &[String], werkstatt: &Path) -> Ergebnis
     let mut fertige = Vec::with_capacity(plan.stuecke.len());
     for (nummer, stueck) in plan.stuecke.iter().enumerate() {
         let datei = werkstatt.join(format!("bild-{nummer}.mp4"));
-        let spur = stueck_rechnen(lauf, stueck, angaben, &datei, |anteil| {
+        // Mit Text im Bild wird nichts kopiert, jeder Abschnitt ist dann genau ein Stück.
+        let texte = texte.map(|t| (t, t.liste(nummer)));
+        let spur = stueck_rechnen(lauf, stueck, angaben, texte, &datei, |anteil| {
             steuerung.melden(Schritt::Bild, BIS_BILD * (erledigt + aufwand(stueck) * anteil) / gesamt);
         })?;
         erledigt += aufwand(stueck);
@@ -130,16 +184,17 @@ fn stueck_rechnen(
     lauf: &Lauf,
     stueck: &Stueck,
     angaben: &[String],
+    texte: Option<(&Einblendungen, &Path)>,
     datei: &Path,
     fertig: impl Fn(f64),
 ) -> Ergebnis<Spur> {
-    let Lauf { werkzeuge, plan, quellen, steuerung } = *lauf;
+    let Lauf { werkzeuge, plan, quellen, steuerung, .. } = *lauf;
     let quelle = &quellen[&stueck.quelle];
     let anzahl = stueck.bilder.len();
     let versuchen = |weg: Weg| {
         let mut befehl = match weg {
             Weg::Kopieren => kopieren(werkzeuge, quelle, stueck),
-            _ => neu_rechnen(werkzeuge, quelle, stueck, plan, angaben, weg == Weg::Videoeinheit),
+            _ => neu_rechnen(werkzeuge, quelle, stueck, plan, angaben, texte, weg == Weg::Videoeinheit),
         };
         befehl.args(["-frames:v", &anzahl.to_string(), "-f", "mp4"]).arg(als_datei(datei));
         mit_bilderzahl(befehl, steuerung, |bilder| fertig((bilder as f64 / anzahl as f64).min(1.0)))?;
@@ -161,10 +216,6 @@ fn sprung(befehl: &mut Command, sekunden: f64) {
     befehl.args(["-seek_timestamp", "1", "-noaccurate_seek", "-ss", &format!("{sekunden:.6}")]);
 }
 
-fn eingang(befehl: &mut Command, quelle: &Quelldatei) {
-    befehl.arg("-i").arg(als_datei(&quelle.pfad)).args(["-map", &format!("0:{}", quelle.strom), "-map_metadata", "-1"]);
-}
-
 /// Zeit in der Datei, zu der ein Bild beginnt, in Sekunden.
 fn dateizeit(quelle: &Quelldatei, bild: usize) -> f64 {
     let basis = quelle.verzeichnis.zeitbasis;
@@ -184,7 +235,7 @@ fn kopieren(werkzeuge: &Werkzeuge, quelle: &Quelldatei, stueck: &Stueck) -> Comm
         let hier = dateizeit(quelle, bild);
         sprung(&mut befehl, hier + SPRUNG_VORHALT.min((dateizeit(quelle, naechstes) - hier) / 2.0));
     }
-    eingang(&mut befehl, quelle);
+    befehl.arg("-i").arg(als_datei(&quelle.pfad)).args(["-map", &format!("0:{}", quelle.strom), "-map_metadata", "-1"]);
     let marke = if quelle.bild.codec == "hevc" { "hvc1" } else { "avc1" };
     befehl.args(["-c", "copy", "-tag:v", marke]);
     befehl
@@ -197,6 +248,7 @@ fn neu_rechnen(
     stueck: &Stueck,
     plan: &Plan,
     angaben: &[String],
+    texte: Option<(&Einblendungen, &Path)>,
     videoeinheit: bool,
 ) -> Command {
     let mut befehl = werkzeuge.ffmpeg();
@@ -225,8 +277,20 @@ fn neu_rechnen(
             );
         }
     }
-    eingang(&mut befehl, quelle);
-    befehl.args(["-vf", &filter, "-fps_mode", "passthrough", "-enc_time_base", "demux"]).args(angaben);
+    befehl.arg("-i").arg(als_datei(&quelle.pfad));
+    let strom = quelle.strom;
+    match texte {
+        Some((texte, liste)) => {
+            befehl.args(["-f", "concat", "-safe", "0", "-i"]).arg(als_datei(liste));
+            let filter = format!("[0:{strom}]{filter}[bild];{}[fertig]", texte.filter());
+            befehl.args(["-filter_complex", &filter, "-map", "[fertig]"]);
+        }
+        None => {
+            befehl.args(["-map", &format!("0:{strom}"), "-vf", &filter]);
+        }
+    }
+    befehl.args(["-map_metadata", "-1"]);
+    befehl.args(["-fps_mode", "passthrough", "-enc_time_base", "demux"]).args(angaben);
     befehl
 }
 

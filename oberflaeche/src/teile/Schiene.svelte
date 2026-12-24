@@ -2,7 +2,7 @@
   // Eine Wahl aus wenigen Möglichkeiten.
   interface Werte {
     wahl: T;
-    werte: { wert: T; text: string; icon?: string }[];
+    werte: { wert: T; text: string; icon?: string; gesperrt?: boolean }[];
     waehlen: (wert: T) => unknown;
     titel?: string;
     gesperrt?: boolean;
@@ -11,8 +11,8 @@
 </script>
 
 <div class="schiene" role="group" title={titel}>
-  {#each werte as { wert, text, icon } (wert)}
-    <button aria-pressed={!gesperrt && wert === wahl} disabled={gesperrt} onclick={() => waehlen(wert)}
+  {#each werte as { wert, text, icon, gesperrt: einzeln } (wert)}
+    <button aria-pressed={!gesperrt && wert === wahl} disabled={gesperrt || einzeln} onclick={() => waehlen(wert)}
       >{#if icon}<i class="fa-solid fa-{icon}"></i>{/if}{text}</button
     >
   {/each}

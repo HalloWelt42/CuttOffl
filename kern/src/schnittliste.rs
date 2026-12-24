@@ -2,13 +2,19 @@
 //! Ergebnis aussehen soll. Die Quellen werden nur gelesen, nie verändert und nie kopiert.
 
 use crate::fehler::{Ergebnis, Fehler};
+use crate::quelle::Quelldatei;
+use crate::tonspur::Tonstueck;
+use crate::untertitel::{Untertitel, Zeile};
 use crate::zeit::Zeit;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Format der Projektdatei. Steigt, wenn eine ältere Fassung der App die Datei nicht mehr richtig verstünde.
-pub const FORMAT: u32 = 1;
+///
+/// - 1: Videos, Clips, Ausgabe
+/// - 2: dazu Untertitel und Tonspur; der Ton der Ausgabe ist eine Wahl aus dreien
+pub const FORMAT: u32 = 2;
 
 /// Lautstärke eines Clips in Prozent des Originals
 pub const LAUT_WIE_ORIGINAL: u16 = 100;
@@ -22,6 +28,19 @@ fn wie_original() -> u16 {
 pub struct Quelle {
     pub id: Uuid,
     pub pfad: PathBuf,
+    /// Wie das Video heißt, wenn die Datei selbst keinen brauchbaren Namen hat
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Quelle {
+    pub fn anzeigename(&self) -> String {
+        anzeigename(&self.name, &self.pfad)
+    }
+}
+
+pub(crate) fn anzeigename(name: &Option<String>, pfad: &Path) -> String {
+    name.clone().unwrap_or_else(|| pfad.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
 /// Ein Stück einer Quelle: alle Bilder, die ab `von` und vor `bis` beginnen.
@@ -71,6 +90,43 @@ pub enum Behaelter {
     Mov,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
+pub enum Tonwahl {
+    Original,
+    /// Leise Stellen lauter, laute leiser, der ganze Film auf übliche Lautheit
+    GleichLaut,
+    Ohne,
+}
+
+/// Format 1 kannte nur mit und ohne Ton.
+fn tonwahl<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Tonwahl, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Angabe {
+        Alt(bool),
+        Neu(Tonwahl),
+    }
+    Ok(match Angabe::deserialize(d)? {
+        Angabe::Alt(true) => Tonwahl::Original,
+        Angabe::Alt(false) => Tonwahl::Ohne,
+        Angabe::Neu(wahl) => wahl,
+    })
+}
+
+/// Was der Export mit den Untertiteln macht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
+pub enum Untertitelwahl {
+    Ohne,
+    /// Als SRT neben dem Film
+    Datei,
+    /// Fest im Bild; dafür wird jedes Bild neu gerechnet
+    Bild,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
@@ -80,9 +136,11 @@ pub struct Ausgabe {
     /// Bildhöhe in Punkten; die Breite folgt dem Seitenverhältnis. Ohne Angabe wie die Quelle.
     pub hoehe: Option<u32>,
     pub qualitaet: Qualitaet,
-    pub ton: bool,
+    #[serde(deserialize_with = "tonwahl")]
+    pub ton: Tonwahl,
     /// Datenrate des Tons in Kilobit je Sekunde
     pub ton_datenrate: u32,
+    pub untertitel: Untertitelwahl,
 }
 
 impl Default for Ausgabe {
@@ -92,8 +150,9 @@ impl Default for Ausgabe {
             behaelter: Behaelter::Mp4,
             hoehe: None,
             qualitaet: Qualitaet::Hoch,
-            ton: true,
+            ton: Tonwahl::Original,
             ton_datenrate: 192,
+            untertitel: Untertitelwahl::Datei,
         }
     }
 }
@@ -105,6 +164,15 @@ pub struct Projekt {
     pub name: String,
     pub quellen: Vec<Quelle>,
     pub clips: Vec<Clip>,
+    /// Zeilen aller Videos, nach ihrer Zeit geordnet
+    #[serde(default)]
+    pub untertitel: Vec<Untertitel>,
+    /// Musik und anderer Ton unter dem Film
+    #[serde(default)]
+    pub tonspur: Vec<Tonstueck>,
+    /// Der Ton der Videos schweigt, zu hören ist nur die Tonspur.
+    #[serde(default)]
+    pub videoton_aus: bool,
     #[serde(default)]
     pub ausgabe: Ausgabe,
 }
@@ -116,6 +184,9 @@ impl Default for Projekt {
             name: String::new(),
             quellen: Vec::new(),
             clips: Vec::new(),
+            untertitel: Vec::new(),
+            tonspur: Vec::new(),
+            videoton_aus: false,
             ausgabe: Ausgabe::default(),
         }
     }
@@ -132,8 +203,10 @@ impl Projekt {
         if format > FORMAT {
             return Err(Fehler::ProjektZuNeu(format));
         }
-        let projekt: Projekt = serde_json::from_str(text)?;
+        let mut projekt: Projekt = serde_json::from_str(text)?;
+        projekt.format = FORMAT;
         projekt.clips.iter().try_for_each(|clip| projekt.pruefen(clip))?;
+        projekt.tonspur.iter().try_for_each(Tonstueck::pruefen)?;
         Ok(projekt)
     }
 
@@ -148,7 +221,7 @@ impl Projekt {
             return vorhanden.id;
         }
         let id = Uuid::new_v4();
-        self.quellen.push(Quelle { id, pfad });
+        self.quellen.push(Quelle { id, pfad, name: None });
         id
     }
 
@@ -163,10 +236,11 @@ impl Projekt {
         }
     }
 
-    /// Nimmt ein Video samt all seinen Clips aus dem Projekt. Die Datei selbst bleibt unberührt.
+    /// Nimmt ein Video samt all seinen Clips und Untertiteln aus dem Projekt. Die Datei selbst bleibt unberührt.
     pub fn quelle_entfernen(&mut self, id: Uuid) {
         self.quellen.retain(|q| q.id != id);
         self.clips.retain(|c| c.quelle != id);
+        self.untertitel.retain(|u| u.quelle != id);
     }
 
     /// Setzt einen neuen Clip an die Stelle `platz`, höchstens ans Ende.
@@ -222,6 +296,114 @@ impl Projekt {
     pub fn entfernen(&mut self, id: Uuid) -> Ergebnis<Clip> {
         let platz = self.platz(id)?;
         Ok(self.clips.remove(platz))
+    }
+
+    /// Legt die Schnitte eines Videos auf seine Bilder. Projekte aus anderer Hand nennen auch Zeiten mitten im Bild.
+    /// Sagt, ob sich etwas geändert hat.
+    pub fn einrasten(&mut self, id: Uuid, quelle: &Quelldatei) -> bool {
+        let mut geaendert = false;
+        for clip in self.clips.iter_mut().filter(|c| c.quelle == id) {
+            let (von, bis) = (quelle.einrasten(clip.von), quelle.einrasten(clip.bis));
+            if von < bis && (von, bis) != (clip.von, clip.bis) {
+                (clip.von, clip.bis) = (von, bis);
+                geaendert = true;
+            }
+        }
+        geaendert
+    }
+
+    /// Länge des Films
+    pub fn dauer(&self) -> Zeit {
+        self.clips.iter().fold(Zeit::NULL, |summe, c| summe + c.dauer())
+    }
+
+    // ---------- Untertitel ----------
+
+    /// Setzt alle Zeilen eines Videos neu, etwa aus einer SRT-Datei.
+    pub fn untertitel_ersetzen(&mut self, quelle: Uuid, zeilen: Vec<Zeile>) {
+        self.untertitel.retain(|u| u.quelle != quelle);
+        let neu =
+            zeilen.into_iter().map(|z| Untertitel { id: Uuid::new_v4(), quelle, von: z.von, bis: z.bis, text: z.text });
+        self.untertitel.extend(neu);
+        self.untertitel_ordnen();
+    }
+
+    pub fn untertitel_einfuegen(&mut self, quelle: Uuid, zeile: Zeile) -> Ergebnis<Uuid> {
+        let id = Uuid::new_v4();
+        self.untertitel.push(Untertitel { id, quelle, von: zeile.von, bis: zeile.bis, text: zeile.text });
+        self.untertitel_aendern(id, |_| {})?;
+        Ok(id)
+    }
+
+    /// Ändert Text oder Zeiten einer Zeile.
+    pub fn untertitel_aendern(&mut self, id: Uuid, aendern: impl FnOnce(&mut Untertitel)) -> Ergebnis<()> {
+        let zeile = self
+            .untertitel
+            .iter_mut()
+            .find(|u| u.id == id)
+            .ok_or_else(|| Fehler::Schnitt("Diesen Untertitel gibt es nicht mehr.".into()))?;
+        aendern(zeile);
+        if zeile.von < Zeit::NULL || zeile.bis <= zeile.von {
+            return Err(Fehler::Schnitt("Das Ende eines Untertitels muss nach seinem Anfang liegen.".into()));
+        }
+        self.untertitel_ordnen();
+        Ok(())
+    }
+
+    pub fn untertitel_entfernen(&mut self, id: Uuid) {
+        self.untertitel.retain(|u| u.id != id);
+    }
+
+    fn untertitel_ordnen(&mut self) {
+        self.untertitel.sort_by_key(|u| (u.quelle, u.von, u.bis));
+    }
+
+    // ---------- Tonspur ----------
+
+    pub fn ton_einfuegen(&mut self, stueck: Tonstueck) -> Ergebnis<Uuid> {
+        stueck.pruefen()?;
+        let id = stueck.id;
+        self.tonspur.push(stueck);
+        Ok(id)
+    }
+
+    /// Ändert ein Stück der Tonspur; Blenden und Lautstärke bleiben dabei von selbst im Rahmen.
+    pub fn ton_aendern(&mut self, id: Uuid, aendern: impl FnOnce(&mut Tonstueck)) -> Ergebnis<()> {
+        let platz = self.tonplatz(id)?;
+        let mut neu = self.tonspur[platz].clone();
+        aendern(&mut neu);
+        neu.einpassen();
+        neu.pruefen()?;
+        self.tonspur[platz] = neu;
+        Ok(())
+    }
+
+    /// Teilt ein Stück an einer Stelle des Films; der hintere Teil bekommt eine eigene Kennung.
+    pub fn ton_teilen(&mut self, id: Uuid, bei: Zeit) -> Ergebnis<Uuid> {
+        let platz = self.tonplatz(id)?;
+        let (vorn, hinten) = self.tonspur[platz].teilen(bei)?;
+        let neu = hinten.id;
+        self.tonspur[platz] = vorn;
+        self.tonspur.insert(platz + 1, hinten);
+        Ok(neu)
+    }
+
+    /// Eine Datei der Tonspur liegt jetzt woanders. Alle Stücke daraus bleiben, wie sie sind.
+    pub fn ton_umziehen(&mut self, alt: &Path, neu: &Path) {
+        self.tonspur.iter_mut().filter(|t| t.pfad == alt).for_each(|t| t.pfad = neu.to_path_buf());
+    }
+
+    pub fn ton_entfernen(&mut self, id: Uuid) -> Ergebnis<()> {
+        let platz = self.tonplatz(id)?;
+        self.tonspur.remove(platz);
+        Ok(())
+    }
+
+    fn tonplatz(&self, id: Uuid) -> Ergebnis<usize> {
+        self.tonspur
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| Fehler::Schnitt("Dieses Stück gibt es in der Tonspur nicht mehr.".into()))
     }
 
     fn platz(&self, id: Uuid) -> Ergebnis<usize> {
@@ -319,6 +501,28 @@ mod tests {
         alt.as_object_mut().unwrap().remove("name");
         alt["clips"][0].as_object_mut().unwrap().remove("lautstaerke");
         assert_eq!(Projekt::aus_json(&alt.to_string()).unwrap(), p);
+    }
+
+    #[test]
+    fn projekt_im_ersten_format_laesst_sich_laden() {
+        for (alt, neu) in [(true, Tonwahl::Original), (false, Tonwahl::Ohne)] {
+            let text = format!(r#"{{"format": 1, "quellen": [], "clips": [], "ausgabe": {{"ton": {alt}}}}}"#);
+            let p = Projekt::aus_json(&text).unwrap();
+            assert_eq!((p.format, p.ausgabe.ton, p.tonspur.len()), (FORMAT, neu, 0));
+        }
+    }
+
+    #[test]
+    fn untertitel_bleiben_geordnet_und_gehen_mit_dem_video() {
+        let (mut p, _) = mit_clip();
+        let q = p.quellen[0].id;
+        let zeile = |von, bis| Zeile { von: sek(von), bis: sek(bis), text: "a".into() };
+        p.untertitel_ersetzen(q, vec![zeile(1, 2), zeile(5, 6)]);
+        let mitte = p.untertitel_einfuegen(q, zeile(3, 4)).unwrap();
+        assert_eq!(p.untertitel[1].id, mitte);
+        assert!(p.untertitel_aendern(mitte, |u| u.bis = u.von).is_err());
+        p.quelle_entfernen(q);
+        assert!(p.untertitel.is_empty());
     }
 
     #[test]
