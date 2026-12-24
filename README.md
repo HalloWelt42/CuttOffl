@@ -6,7 +6,9 @@
 
 Video schneiden -- lokal, ohne Cloud, ohne Konto.
 
-[![CuttOffl – Video-Editor für Raspberry Pi & Mac](https://img.youtube.com/vi/mwdJOydhMU8/hqdefault.jpg)](https://www.youtube.com/watch?v=mwdJOydhMU8)
+> **Neu:** CuttOffl gibt es auch als Mac-App, ganz ohne Server und Browser. Sie schneidet auf das Bild genau und kann
+> Musik und Untertitel. Quelltext und Bauanleitung liegen im
+> [Zweig neubau](https://github.com/HalloWelt42/CuttOffl/tree/neubau). Diese Seite beschreibt die Fassung für den Browser.
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-NC--2.0-blue" alt="Lizenz">
