@@ -6,17 +6,21 @@
 
 Video schneiden - lokal, ohne Cloud, ohne Konto.
 
-Dieser Zweig enthält den Neubau als Mac-App. Fertig ist der Kern: Er schneidet auf das Bild genau, kopiert dabei so viel
-wie möglich unverändert aus dem Original und rechnet nur die Ränder neu. Entscheidungen, Aufbau und Etappen stehen in
-[`docs/PLAN.md`](docs/PLAN.md).
+Dieser Zweig enthält den Neubau als Mac-App. Videos ins Fenster ziehen, teilen, kürzen, umstellen, exportieren. Die App
+schneidet auf das Bild genau, kopiert so viel wie möglich unverändert aus dem Original und rechnet nur die Ränder neu.
+Die Originale bleiben, wo sie sind. Entscheidungen, Aufbau und Etappen stehen in [`docs/PLAN.md`](docs/PLAN.md).
 
-## Ausprobieren
+## Bauen
 
-Nötig sind Rust und FFmpeg. Beispiel: zwei Stellen aus einem Video in eine neue Datei, Zeiten in Sekunden.
+Nötig sind ein Mac mit Apple Silicon ab macOS 13.3, die Xcode-Werkzeuge, Rust, Node, meson, ninja und pkg-config.
 
 ```bash
-cargo run --release --example schneiden -- ziel.mp4 urlaub.mov 12.5 20 urlaub.mov 31 40.2
+npm --prefix oberflaeche ci
+bash tools/installieren.sh
 ```
+
+Das zweite Skript baut beim ersten Mal auch das beiliegende FFmpeg und legt die App in den Ordner Programme. Ohne eigene
+Signatur im Schlüsselbund davor `CUTTOFFL_SIGNATUR=-` setzen.
 
 ## Lizenz
 
@@ -24,12 +28,9 @@ Nicht-kommerzielle Lizenz v2.0 (`LicenseRef-CuttOffl-NC-2.0`), basierend auf
 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/legalcode.de)
 mit Ergänzungen. Copyright 2026 HalloWelt42. Private Nutzung erlaubt,
 kommerzielle Nutzung und Veröffentlichung modifizierter Versionen nicht.
-Vollständig in [`LICENSE`](LICENSE) und in der App unter **Über**.
+Vollständig in [`LICENSE`](LICENSE).
 
-Die verwendete Drittsoftware (alles MIT / Apache / BSD / OFL / LGPL)
-und die Lizenzen der optionalen Whisper-Modelle stehen in
-[`NOTICE.md`](NOTICE.md). Alle Lizenzen sind mit der NC-Lizenz unseres
-Projekts kompatibel.
+Die verwendete Drittsoftware steht mit ihren Lizenzen in [`NOTICE.md`](NOTICE.md).
 
 ## Unterstützung
 

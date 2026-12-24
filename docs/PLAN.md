@@ -41,13 +41,24 @@ Beschreibung je Stück liest er alle.
 | `plan` | Was kopiert und was gerechnet wird, und warum; startet kein Programm |
 | `rendern`, `ton`, `mp4` | Führen den Plan aus |
 | `auftrag`, `steuerung` | Warteschlange, Fortschritt, Abbruch |
+| `verlauf`, `ansicht` | Widerrufen und Wiederholen; Vorschaubilder, Pegel und Vorschaukopien |
+
+Die App liegt in zwei Teilen darüber:
+
+- **Hülle** (`app/src-tauri`, Rust): Sie hält das offene Projekt und damit die einzige Wahrheit, sichert es laufend und
+  führt die Exporte. Die Oberfläche schickt Befehle und bekommt den neuen Stand als Ereignis.
+- **Oberfläche** (`oberflaeche`, Svelte): Sie zeichnet, was die Hülle meldet. Die Typen dafür entstehen aus dem
+  Rust-Code (`oberflaeche/src/vertrag`, geschrieben von `cargo test`).
+
+**Vorschau:** Der Player des Mac spielt die Originale direkt und liegt hinter der durchsichtigen Oberfläche. Was er nicht
+lesen kann, bekommt eine Vorschaukopie im Zwischenspeicher. Exportiert wird immer aus dem Original.
 
 ## Etappen
 
 1. **Kern** (fertig): Schnittliste, Rendern, Aufträge, Messung an Prüfvideos.
-2. **Entwürfe der Oberfläche**: zeigen, wählen, dann erst bauen.
-3. **Mac-App**: Videos öffnen, schneiden, ausgeben. FFmpeg liegt der App bei, gebaut ohne GPL-Teile, denn die
-   Videoeinheit genügt. Zuerst prüfen, ob die Vorschau im App-Fenster flüssig springt. `NOTICE.md` neu fassen.
+2. **Entwürfe der Oberfläche** (fertig).
+3. **Mac-App** (fertig): Videos öffnen, schneiden, exportieren. FFmpeg liegt der App bei, gebaut ohne GPL-Teile
+   (`tools/ffmpeg_bauen.sh`), denn die Videoeinheit genügt.
 4. **Untertitel und Tonspur**: dazu Fortschritt und Abbruch über dieselbe Warteschlange; Übernahme alter Projekte.
 
 ## Bekannte Grenzen des Kerns
@@ -58,7 +69,16 @@ Beschreibung je Stück liest er alle.
 
 ## Prüfen
 
-    cargo test
+    cargo test --workspace
+    npm --prefix oberflaeche run pruefen && npm --prefix oberflaeche test
+
+    npm --prefix oberflaeche run build
+    cargo build -p cuttoffl-app --features pruefstand
+    node app/pruefung/pruefen.mjs       schneidet mit Maus und Tastatur und liest Bildnummern vom Schirm und aus Exporten
+    node app/pruefung/rundherum.mjs     Lautstärke, Ablegen, Entfernen, Menü, hartes Beenden
+    node app/pruefung/ansichten.mjs     alle Seiten in allen Größen, hell und dunkel, auf Abgeschnittenes
+
+Die Bedienprüfungen starten die echte App mit einem eigenen Datenordner; Projekte des Nutzers bleiben unberührt.
 
 Die Tests erzeugen Videos, die in jedem Bild ihre Nummer tragen und alle zehn Bilder knacken. Jedes gerenderte Video
 wird mit FFmpeg und auf dem Mac zusätzlich mit AVFoundation gelesen; Reihenfolge, Zeit und Ton müssen stimmen. Nötig sind

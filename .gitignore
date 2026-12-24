@@ -6,3 +6,5 @@ dist/
 .vscode/
 .env
 notes/
+app/src-tauri/binaries/
+app/src-tauri/gen/

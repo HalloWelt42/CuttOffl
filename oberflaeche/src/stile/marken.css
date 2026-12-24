@@ -1,0 +1,81 @@
+/* Marken aus dem gemeinsamen Gestaltungssatz (--tv-*): Farben, Schriften, Größen, Ecken. Bausteine benutzen nur diese
+   Marken, keine festen Werte. Die beiden HiFi-Dateien daneben überschreiben, was hell und dunkel anders ist. */
+:root {
+  --tv-schrift: "Barlow", system-ui, sans-serif;
+  --tv-schrift-zahl: "Chakra Petch", "Barlow", ui-monospace, monospace;   /* alle Zahlen */
+
+  /* Flächen: von hinten nach vorn */
+  --tv-grund: #172127;
+  --tv-leiste: #11191e;
+  --tv-flaeche: #1f2b32;
+  --tv-karte: #26343c;
+  --tv-karte-2: #2d3d46;
+  --tv-karte-3: #354752;
+  --tv-mulde: #0d1418;
+
+  /* Schrift */
+  --tv-text: #f2f6f8;
+  --tv-text-2: #b3c1c9;
+  --tv-text-3: #8399a6;
+
+  /* Akzent: Minze wie in Orbit */
+  --tv-akzent: #4dffd2;         --tv-akzent-rgb: 77, 255, 210;
+  --tv-akzent-hell: #8affe4;
+  --tv-akzent-text: #0e1b20;    /* Schrift auf Akzentfläche */
+
+  /* Bedeutung */
+  --tv-erfolg: #3ddc97;   --tv-erfolg-rgb: 61, 220, 151;
+  --tv-warnung: #ff9f0c;  --tv-warnung-rgb: 255, 159, 12;
+  --tv-gefahr: #ff4d4d;   --tv-gefahr-rgb: 255, 77, 77;
+  --tv-info: #58b8f0;     --tv-info-rgb: 88, 184, 240;
+
+  /* Arten von Videos */
+  --tv-art-short: #ff4fa0;
+  --tv-art-live: #ff4d4d;
+  --tv-art-musik: #c084fc;
+  --tv-art-vertont: #58b8f0;
+  --tv-art-ki: #f9e80d;
+  /* Bedeutungssuche der lokalen KI ("inhaltlich wie", Themen-Vorschläge) */
+  --tv-bedeutung: #c084fc;   --tv-bedeutung-rgb: 192, 132, 252;
+
+  /* Symbolfarben der Seitenleiste (wie bisher, Wunsch des Nutzers) */
+  --tv-symbol-gelb: #ffca28;
+  --tv-symbol-rot: #ef5350;
+  --tv-symbol-braun: #a1887f;
+  --tv-symbol-cyan: #26c6da;
+
+  --tv-rand: rgba(255, 255, 255, 0.08);
+  --tv-rand-stark: rgba(255, 255, 255, 0.16);
+  --tv-schleier: rgba(8, 13, 16, 0.72);
+  --tv-schatten: 0 16px 40px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.3);
+
+  /* Größen */
+  --tv-gr-seite: 24px;
+  --tv-gr-titel: 21px;
+  --tv-gr-text: 17px;
+  --tv-gr-klein: 15px;
+  --tv-gr-marke: 13px;
+
+  /* Ecken: kantig */
+  /* Maße der Bedienelemente: Felder, Tasten, Reiter und Chips sind überall gleich hoch;
+     klein sind Marken und Tasten innerhalb von Zeilen */
+  --tv-hoehe: 34px;
+  --tv-hoehe-klein: 26px;
+
+  --tv-ecke: 3px;
+  --tv-ecke-klein: 2px;
+
+  /* Abstände */
+  --tv-a1: 4px; --tv-a2: 8px; --tv-a3: 12px; --tv-a4: 16px; --tv-a5: 24px; --tv-a6: 32px;
+  --tv-schnell: 120ms;
+
+  color-scheme: var(--lk-schema, dark);
+}
+
+/* Zahlen in der technischen Zahlenschrift */
+.zahl { font-family: var(--tv-schrift-zahl); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+
+/* Mit dem Finger bedient: größere Ziele, weiterhin überall dieselben */
+@media (pointer: coarse) {
+  :root { --tv-hoehe: 40px; --tv-hoehe-klein: 32px; }
+}

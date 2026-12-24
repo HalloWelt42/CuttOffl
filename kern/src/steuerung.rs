@@ -8,6 +8,7 @@ use std::sync::Arc;
 /// Woran eine Arbeit gerade sitzt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Schritt {
     Vorbereiten,
     Bild,
@@ -16,6 +17,7 @@ pub enum Schritt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub struct Fortschritt {
     pub schritt: Schritt,
     /// Anteil der ganzen Arbeit, 0 bis 1

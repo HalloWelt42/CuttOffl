@@ -10,6 +10,14 @@ use uuid::Uuid;
 /// Format der Projektdatei. Steigt, wenn eine ältere Fassung der App die Datei nicht mehr richtig verstünde.
 pub const FORMAT: u32 = 1;
 
+/// Lautstärke eines Clips in Prozent des Originals
+pub const LAUT_WIE_ORIGINAL: u16 = 100;
+pub const LAUT_HOECHSTENS: u16 = 200;
+
+fn wie_original() -> u16 {
+    LAUT_WIE_ORIGINAL
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Quelle {
     pub id: Uuid,
@@ -23,6 +31,9 @@ pub struct Clip {
     pub quelle: Uuid,
     pub von: Zeit,
     pub bis: Zeit,
+    /// In Prozent des Originals, 0 ist stumm
+    #[serde(default = "wie_original")]
+    pub lautstaerke: u16,
 }
 
 impl Clip {
@@ -33,6 +44,7 @@ impl Clip {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Videoformat {
     /// So nah wie möglich an der Quelle: kopieren, was geht, und nur die Ränder neu rechnen
     WieQuelle,
@@ -42,6 +54,7 @@ pub enum Videoformat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Qualitaet {
     Hoch,
     Mittel,
@@ -52,6 +65,7 @@ pub enum Qualitaet {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Behaelter {
     Mp4,
     Mov,
@@ -59,6 +73,7 @@ pub enum Behaelter {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub struct Ausgabe {
     pub video: Videoformat,
     pub behaelter: Behaelter,
@@ -86,6 +101,8 @@ impl Default for Ausgabe {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Projekt {
     pub format: u32,
+    #[serde(default)]
+    pub name: String,
     pub quellen: Vec<Quelle>,
     pub clips: Vec<Clip>,
     #[serde(default)]
@@ -94,7 +111,13 @@ pub struct Projekt {
 
 impl Default for Projekt {
     fn default() -> Self {
-        Projekt { format: FORMAT, quellen: Vec::new(), clips: Vec::new(), ausgabe: Ausgabe::default() }
+        Projekt {
+            format: FORMAT,
+            name: String::new(),
+            quellen: Vec::new(),
+            clips: Vec::new(),
+            ausgabe: Ausgabe::default(),
+        }
     }
 }
 
@@ -133,9 +156,22 @@ impl Projekt {
         self.quellen.iter().find(|q| q.id == id)
     }
 
+    /// Die Datei liegt jetzt woanders. Alle Clips bleiben, wie sie sind.
+    pub fn quelle_umziehen(&mut self, id: Uuid, pfad: impl Into<PathBuf>) {
+        if let Some(quelle) = self.quellen.iter_mut().find(|q| q.id == id) {
+            quelle.pfad = pfad.into();
+        }
+    }
+
+    /// Nimmt ein Video samt all seinen Clips aus dem Projekt. Die Datei selbst bleibt unberührt.
+    pub fn quelle_entfernen(&mut self, id: Uuid) {
+        self.quellen.retain(|q| q.id != id);
+        self.clips.retain(|c| c.quelle != id);
+    }
+
     /// Setzt einen neuen Clip an die Stelle `platz`, höchstens ans Ende.
     pub fn einfuegen(&mut self, platz: usize, quelle: Uuid, von: Zeit, bis: Zeit) -> Ergebnis<Uuid> {
-        let clip = Clip { id: Uuid::new_v4(), quelle, von, bis };
+        let clip = Clip { id: Uuid::new_v4(), quelle, von, bis, lautstaerke: LAUT_WIE_ORIGINAL };
         self.pruefen(&clip)?;
         let id = clip.id;
         self.clips.insert(platz.min(self.clips.len()), clip);
@@ -167,6 +203,12 @@ impl Projekt {
         let neu = Clip { von, bis, ..self.clips[platz].clone() };
         self.pruefen(&neu)?;
         self.clips[platz] = neu;
+        Ok(())
+    }
+
+    pub fn lautstaerke(&mut self, id: Uuid, prozent: u16) -> Ergebnis<()> {
+        let platz = self.platz(id)?;
+        self.clips[platz].lautstaerke = prozent.min(LAUT_HOECHSTENS);
         Ok(())
     }
 
@@ -250,6 +292,33 @@ mod tests {
         assert!(p.trimmen(c, sek(-1), sek(4)).is_err());
         assert!(p.anhaengen(Uuid::new_v4(), sek(0), sek(1)).is_err());
         assert_eq!(p, vorher);
+    }
+
+    #[test]
+    fn lautstaerke_bleibt_im_rahmen_und_beim_teilen() {
+        let (mut p, c) = mit_clip();
+        p.lautstaerke(c, 999).unwrap();
+        let hinten = p.teilen(c, sek(5)).unwrap();
+        assert!(p.clips.iter().all(|c| c.lautstaerke == LAUT_HOECHSTENS));
+        assert_eq!(p.clips[1].id, hinten);
+    }
+
+    #[test]
+    fn video_entfernen_nimmt_seine_clips_mit() {
+        let (mut p, _) = mit_clip();
+        let zweite = p.quelle_aufnehmen("b.mp4");
+        let bleibt = p.anhaengen(zweite, sek(0), sek(1)).unwrap();
+        p.quelle_entfernen(p.quellen[0].id);
+        assert_eq!((p.quellen.len(), p.clips.len(), p.clips[0].id), (1, 1, bleibt));
+    }
+
+    #[test]
+    fn datei_ohne_name_und_lautstaerke_laesst_sich_laden() {
+        let (p, _) = mit_clip();
+        let mut alt: serde_json::Value = serde_json::from_str(&p.als_json().unwrap()).unwrap();
+        alt.as_object_mut().unwrap().remove("name");
+        alt["clips"][0].as_object_mut().unwrap().remove("lautstaerke");
+        assert_eq!(Projekt::aus_json(&alt.to_string()).unwrap(), p);
     }
 
     #[test]

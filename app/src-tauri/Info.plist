@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>de</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>de</string>
+  </array>
+  <!-- Videos auf dem Symbol im Dock und "Öffnen mit" im Finder; der übliche Player bleibt die erste Wahl -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Video</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.movie</string>
+      </array>
+    </dict>
+  </array>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>CuttOffl liest Videos, die dort liegen, und speichert Exporte.</string>
+</dict>
+</plist>

@@ -3,6 +3,9 @@
 //! Oben im Bild stehen 16 helle oder dunkle Felder, die Nummer als Binärzahl. Darunter liegt Bewegung, damit der
 //! Kodierer etwas zu tun hat. Alle zehn Bilder knackt der Ton genau zum Beginn des Bildes.
 
+// Jede Testdatei übersetzt diese Hilfe für sich und braucht nur einen Teil davon.
+#![allow(dead_code)]
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

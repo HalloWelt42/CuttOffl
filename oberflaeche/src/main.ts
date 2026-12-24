@@ -1,0 +1,21 @@
+import "@fontsource/barlow/latin-400.css";
+import "@fontsource/barlow/latin-500.css";
+import "@fontsource/barlow/latin-600.css";
+import "@fontsource/barlow/latin-700.css";
+import "@fontsource/chakra-petch/latin-400.css";
+import "@fontsource/chakra-petch/latin-500.css";
+import "@fontsource/chakra-petch/latin-600.css";
+import "@fortawesome/fontawesome-free/css/fontawesome.css";
+import "@fortawesome/fontawesome-free/css/solid.css";
+import "./stile/marken.css";
+import "./stile/vorgaben.css";
+import "./stile/hifi-dunkel.css";
+import "./stile/hifi-hell.css";
+import "./stile/stil.css";
+import { mount } from "svelte";
+import App from "./App.svelte";
+import { melden } from "./lib/meldungen.svelte";
+import { beginnen } from "./lib/zustand.svelte";
+
+mount(App, { target: document.getElementById("app")! });
+beginnen().catch((grund: unknown) => melden(String(grund)));

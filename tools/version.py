@@ -35,7 +35,7 @@ WURZEL = Path(__file__).resolve().parents[1]
 QUELLE = WURZEL / "version.json"
 CARGO = WURZEL / "Cargo.toml"
 SPERRE = WURZEL / "Cargo.lock"
-PAKETE = ("cuttoffl-kern",)
+PAKETE = ("cuttoffl-kern", "cuttoffl-app")
 
 Fassung = tuple[int, int, int]
 

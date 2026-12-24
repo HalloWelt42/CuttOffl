@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "art", rename_all = "snake_case")]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub enum Stand {
     Wartet,
     Laeuft { fortschritt: Option<Fortschritt> },
@@ -27,6 +28,7 @@ impl Stand {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "vertrag", derive(ts_rs::TS))]
 pub struct Auftrag {
     pub id: Uuid,
     pub titel: String,

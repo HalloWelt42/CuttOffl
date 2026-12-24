@@ -35,7 +35,7 @@ impl Sub for Zeit {
 }
 
 /// Die Zeitbasis eines Datenstroms: ein Tick dauert `zaehler / nenner` Sekunden.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Zeitbasis {
     pub zaehler: i64,
     pub nenner: i64,

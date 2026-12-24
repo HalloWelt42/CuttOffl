@@ -2,7 +2,7 @@
 //! deshalb auch vorab zeigen: was kopiert wird, was neu gerechnet wird und warum.
 
 use crate::fehler::{Ergebnis, Fehler};
-use crate::quelle::{Bildformat, Quelldatei};
+use crate::quelle::{Bildformat, Quelldatei, STANDBILD};
 use crate::schnittliste::{Ausgabe, Clip, Projekt, Videoformat};
 use crate::zeit::Zeit;
 use serde::Serialize;
@@ -12,10 +12,6 @@ use uuid::Uuid;
 
 /// Gelesene Quellen nach ihrer Kennung im Projekt.
 pub type Quellen = HashMap<Uuid, Quelldatei>;
-
-/// Ab dieser Länge gilt ein Bild als Standbild, das ein Schnitt mittendrin teilen darf (Bildschirmaufnahmen halten ein
-/// Bild oft sekundenlang). Kürzere Bilder gehören ganz zu dem Clip, in dem sie beginnen.
-const STANDBILD: Zeit = Zeit(100_000);
 
 /// Zeittakt der Ausgabe, wenn die Quellen verschieden zählen; 90000 trifft alle üblichen Bildraten.
 const GEMEINSAMER_TAKT: i64 = 90_000;
@@ -46,6 +42,16 @@ pub struct Abschnitt {
     pub bilder: Range<usize>,
     pub von: i64,
     pub bis: i64,
+}
+
+/// Ein Teil der Tonspur. Zusammengefasst wird nur, was nahtlos anschließt und gleich laut ist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tonteil {
+    pub quelle: Uuid,
+    pub von: i64,
+    pub bis: i64,
+    /// In Prozent des Originals
+    pub lautstaerke: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +90,7 @@ pub enum Ziel {
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub abschnitte: Vec<Abschnitt>,
+    pub ton: Vec<Tonteil>,
     pub stuecke: Vec<Stueck>,
     pub ziel: Ziel,
     pub codec: Codec,
@@ -104,6 +111,51 @@ impl Plan {
     pub fn kopierte_bilder(&self) -> usize {
         self.stuecke.iter().filter(|s| s.art == Art::Kopieren).map(|s| s.bilder.len()).sum()
     }
+
+    /// Welche Bilder jeder Clip unverändert übernimmt, in der Reihenfolge der Clips. `je_clip` nennt deren Bilder.
+    pub fn kopiert_je_clip(&self, je_clip: &[Range<usize>]) -> Vec<Vec<Range<usize>>> {
+        // Clips und Stücke zählen im Film dieselben Bilder durch, nur an anderen Stellen geteilt.
+        let mut stuecke = Vec::with_capacity(self.stuecke.len());
+        let mut ab = 0;
+        for s in &self.stuecke {
+            stuecke.push((ab..ab + s.bilder.len(), s.art));
+            ab += s.bilder.len();
+        }
+        let mut ab = 0;
+        let mut ergebnis = Vec::with_capacity(je_clip.len());
+        for bilder in je_clip {
+            let film = ab..ab + bilder.len();
+            ab = film.end;
+            let erstes = stuecke.partition_point(|(s, _)| s.end <= film.start);
+            let kopiert = stuecke[erstes..].iter().take_while(|(s, _)| s.start < film.end);
+            let kopiert = kopiert.filter(|(_, art)| *art == Art::Kopieren).map(|(s, _)| {
+                let in_quelle = |platz: usize| bilder.start + platz - film.start;
+                in_quelle(s.start.max(film.start))..in_quelle(s.end.min(film.end))
+            });
+            ergebnis.push(kopiert.collect());
+        }
+        ergebnis
+    }
+
+    /// Ungefähre Größe des Films in Bytes, wenn kopiert wird. Neu gerechnete Bilder geraten etwa so groß wie das
+    /// Original; wird alles neu gerechnet, hängt die Größe am Inhalt und lässt sich nicht vorhersagen.
+    pub fn groesse_beim_kopieren(&self, quellen: &Quellen, ton_datenrate: Option<u32>) -> Option<u64> {
+        if !matches!(self.ziel, Ziel::WieQuelle(_)) {
+            return None;
+        }
+        let bild: u64 = self
+            .stuecke
+            .iter()
+            .flat_map(|s| &quellen[&s.quelle].verzeichnis.pakete[s.bilder.clone()])
+            .map(|p| p.groesse as u64)
+            .sum();
+        let sekunden: f64 = self
+            .abschnitte
+            .iter()
+            .map(|a| quellen[&a.quelle].verzeichnis.zeitbasis.zeit(a.bis - a.von).sekunden())
+            .sum();
+        Some(bild + (sekunden * ton_datenrate.unwrap_or(0) as f64 * 125.0) as u64)
+    }
 }
 
 pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
@@ -111,6 +163,7 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
         return Err(Fehler::SchnittlisteLeer);
     }
     let mut abschnitte: Vec<Abschnitt> = Vec::new();
+    let mut ton: Vec<Tonteil> = Vec::new();
     for (nummer, clip) in projekt.clips.iter().enumerate() {
         let neu = abschnitt(clip, quelle(quellen, clip.quelle)?).ok_or_else(|| {
             Fehler::Schnitt(format!(
@@ -118,6 +171,12 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
                 nummer + 1
             ))
         })?;
+        match ton.last_mut() {
+            Some(t) if t.quelle == neu.quelle && t.bis == neu.von && t.lautstaerke == clip.lautstaerke => {
+                t.bis = neu.bis
+            }
+            _ => ton.push(Tonteil { quelle: neu.quelle, von: neu.von, bis: neu.bis, lautstaerke: clip.lautstaerke }),
+        }
         // Zwei Clips, die nahtlos aufeinander folgen, sind für das Rendern einer.
         match abschnitte.last_mut() {
             Some(letzter)
@@ -160,7 +219,7 @@ pub fn planen(projekt: &Projekt, quellen: &Quellen) -> Ergebnis<Plan> {
     }
     let stuecke = abschnitte.iter().flat_map(|a| zerlegen(a, &quellen[&a.quelle], kopieren)).collect();
     let ziel = if kopieren { Ziel::WieQuelle(erstes.clone()) } else { zielgroesse(erstes, &projekt.ausgabe) };
-    Ok(Plan { takt: takt(&benutzt), abschnitte, stuecke, ziel, codec, farbtiefe, grund, hinweise })
+    Ok(Plan { takt: takt(&benutzt), abschnitte, ton, stuecke, ziel, codec, farbtiefe, grund, hinweise })
 }
 
 fn quelle(quellen: &Quellen, id: Uuid) -> Ergebnis<&Quelldatei> {
@@ -177,7 +236,8 @@ fn benutzte<'a>(abschnitte: &[Abschnitt], quellen: &'a Quellen) -> Ergebnis<Vec<
     gesehen.into_iter().map(|id| quelle(quellen, id)).collect()
 }
 
-fn abschnitt(clip: &Clip, quelle: &Quelldatei) -> Option<Abschnitt> {
+/// Welche Bilder und welche Zeitspanne der Quelle ein Clip umfasst. Nichts, wenn er hinter ihrem Ende liegt.
+pub fn abschnitt(clip: &Clip, quelle: &Quelldatei) -> Option<Abschnitt> {
     let v = &quelle.verzeichnis;
     let mut bilder = v.bereich(quelle.nullpunkt, clip.von, clip.bis);
     let ticks = |zeit: Zeit| {
@@ -343,6 +403,33 @@ mod tests {
     fn geteilter_clip_kostet_nichts() {
         let (p, q) = projekt(&[(50, 77), (77, 150)], datei(500, format()));
         assert_eq!(teile(&planen(&p, &q).unwrap()), [(50..150, Kopieren)]);
+    }
+
+    #[test]
+    fn kopiert_wird_je_clip_gezeigt() {
+        let (p, q) = projekt(&[(30, 77), (77, 170), (201, 220)], datei(500, format()));
+        let plan = planen(&p, &q).unwrap();
+        let je_clip = plan.kopiert_je_clip(&[30..77, 77..170, 201..220]);
+        let kopiert: Vec<_> = je_clip.iter().map(|b| b.first().cloned()).collect();
+        assert_eq!(kopiert, [Some(50..77), Some(77..150), None]);
+    }
+
+    #[test]
+    fn andere_lautstaerke_trennt_nur_den_ton() {
+        let (mut p, q) = projekt(&[(50, 77), (77, 150)], datei(500, format()));
+        p.lautstaerke(p.clips[1].id, 40).unwrap();
+        let plan = planen(&p, &q).unwrap();
+        assert_eq!(teile(&plan), [(50..150, Kopieren)]);
+        let ton: Vec<_> = plan.ton.iter().map(|t| (t.von, t.bis, t.lautstaerke)).collect();
+        assert_eq!(ton, [(50, 77, 100), (77, 150, 40)]);
+    }
+
+    #[test]
+    fn groesse_nur_beim_kopieren() {
+        let (mut p, q) = projekt(&[(50, 100)], datei(500, format()));
+        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, Some(8)), Some(50 + 2000));
+        p.ausgabe.video = Videoformat::Hevc;
+        assert_eq!(planen(&p, &q).unwrap().groesse_beim_kopieren(&q, Some(8)), None);
     }
 
     #[test]

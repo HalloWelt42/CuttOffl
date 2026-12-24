@@ -4,6 +4,8 @@
 //! - [`schnittliste`]: das Projekt des Nutzers: Quellen, Clips, Ausgabe, und was man damit tun kann
 //! - [`quelle`]: was in einer Videodatei steckt, samt Verzeichnis aller Bilder
 //! - [`plan`]: rechnet aus Schnittliste und Quellen aus, welche Bilder kopiert und welche neu gerechnet werden
+//! - [`verlauf`]: das Projekt samt Rückgängig und Wiederholen
+//! - [`ansicht`]: Vorschaubilder, Tonpegel und Vorschaukopien; was die Oberfläche von einer Quelle zeigt
 //! - [`rendern`]: führt den Plan aus
 //! - `ton`: eine Tonspur über alle Clips, auf das Abtastmuster genau so lang wie das Bild
 //! - `kodierer`: welche Kodierer das beiliegende FFmpeg hat und wie Qualität bei ihnen heißt
@@ -13,6 +15,7 @@
 //! - [`auftrag`]: Warteschlange für lange Arbeiten
 //! - [`fehler`]: Meldungen im Klartext
 
+pub mod ansicht;
 pub mod auftrag;
 pub mod fehler;
 mod kodierer;
@@ -24,4 +27,5 @@ pub mod rendern;
 pub mod schnittliste;
 pub mod steuerung;
 mod ton;
+pub mod verlauf;
 pub mod zeit;

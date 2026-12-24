@@ -5,12 +5,16 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::programm::{als_datei, zeilen, Werkzeuge};
 use crate::steuerung::Steuerung;
 use crate::zeit::{Zeit, Zeitbasis};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+/// Ab dieser Länge gilt ein Bild als Standbild, das ein Schnitt mittendrin teilen darf (Bildschirmaufnahmen halten ein
+/// Bild oft sekundenlang). Kürzere Bilder gehören ganz zu dem Clip, in dem sie beginnen.
+pub(crate) const STANDBILD: Zeit = Zeit(100_000);
+
 /// Alles am Bild, was gleich sein muss, damit Stücke ohne neues Rechnen in eine Datei passen.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bildformat {
     /// Name bei FFmpeg, etwa `h264` oder `hevc`
     pub codec: String,
@@ -26,7 +30,7 @@ pub struct Bildformat {
     pub halbbilder: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Farbraum {
     pub bereich: Option<String>,
     pub primaerfarben: Option<String>,
@@ -56,14 +60,14 @@ impl Bildformat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tonformat {
     /// Nummer des Datenstroms in der Datei
     pub strom: u32,
     pub kanaele: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paket {
     pub pts: i64,
     pub groesse: u32,
@@ -71,7 +75,7 @@ pub struct Paket {
 }
 
 /// Alle Bilder der Datei. Die Pakete stehen in der Reihenfolge der Datei, `anzeige` in der Reihenfolge beim Abspielen.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bildverzeichnis {
     pub zeitbasis: Zeitbasis,
     pub pakete: Vec<Paket>,
@@ -136,7 +140,7 @@ fn schnittstellen(pakete: &[Paket]) -> Vec<usize> {
     stellen
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Quelldatei {
     pub pfad: PathBuf,
     /// Nummer des Bildstroms in der Datei
@@ -158,6 +162,36 @@ impl Quelldatei {
     /// Beginn eines Bildes in Zeit der Quelle.
     pub fn beginn(&self, bild: usize) -> Zeit {
         self.verzeichnis.zeitbasis.zeit(self.verzeichnis.beginn(bild)) - self.nullpunkt
+    }
+
+    /// Nummer des Bildes, das zu dieser Zeit zu sehen ist; davor das erste, danach das letzte.
+    pub fn bild_bei(&self, zeit: Zeit) -> usize {
+        self.verzeichnis.bereich(self.nullpunkt, zeit, zeit + Zeit(1)).end.saturating_sub(1)
+    }
+
+    /// Eine Zeit, deren Bild sich schnell lesen lässt: das Schlüsselbild davor, wenn es höchstens so weit weg ist, sonst
+    /// die Zeit selbst.
+    pub fn schnell_lesbar(&self, zeit: Zeit, spielraum: Zeit) -> Zeit {
+        let davor = self.verzeichnis.pakete[..=self.bild_bei(zeit)].iter().rposition(|p| p.schluessel);
+        davor.map(|bild| self.beginn(bild)).filter(|beginn| zeit - *beginn <= spielraum).unwrap_or(zeit)
+    }
+
+    /// Die nächste Stelle, an der sich schneiden lässt: der Beginn eines Bildes, das Ende des Videos oder mitten in einem
+    /// Standbild.
+    pub fn einrasten(&self, zeit: Zeit) -> Zeit {
+        let bild = self.bild_bei(zeit);
+        let (davor, danach) = (self.beginn(bild), self.beginn(bild + 1));
+        if danach - davor > STANDBILD {
+            if danach - zeit > STANDBILD {
+                zeit.max(davor)
+            } else {
+                danach
+            }
+        } else if zeit - davor <= danach - zeit {
+            davor
+        } else {
+            danach
+        }
     }
 
     /// Liest Format und Bildverzeichnis. Bei langen Videos dauert das einige Sekunden, die ganze Datei wird durchgesehen.

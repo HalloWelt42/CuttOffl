@@ -1,11 +1,12 @@
-//! Eine Tonspur über alle Abschnitte. Der Ton wird immer neu kodiert: AAC-Blöcke sind 21 ms lang, an jedem kopierten
+//! Eine Tonspur über alle Clips. Der Ton wird immer neu kodiert: AAC-Blöcke sind 21 ms lang, an jedem kopierten
 //! Schnitt verschöbe sich der Ton gegen das Bild. So stimmt jeder Schnitt auf das Abtastmuster genau.
 
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kodierer::Kodierer;
-use crate::plan::{Abschnitt, Quellen};
+use crate::plan::{Quellen, Tonteil};
 use crate::programm::{als_datei, Laufend};
 use crate::rendern::Lauf;
+use crate::schnittliste::LAUT_WIE_ORIGINAL;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -23,7 +24,7 @@ pub(crate) fn rechnen(
     fertig: impl Fn(f64),
 ) -> Ergebnis<bool> {
     let Lauf { werkzeuge, plan, quellen, steuerung } = *lauf;
-    let tonspuren = plan.abschnitte.iter().filter_map(|a| quellen[&a.quelle].ton.as_ref());
+    let tonspuren = plan.ton.iter().filter_map(|a| quellen[&a.quelle].ton.as_ref());
     let Some(kanaele) = tonspuren.map(|t| if t.kanaele == 6 { 6 } else { t.kanaele.min(2) }).max() else {
         return Ok(false);
     };
@@ -36,16 +37,16 @@ pub(crate) fn rechnen(
     let mut eingabe = ausgabe.eingabe();
 
     // Die Länge folgt der laufenden Summe, so summiert sich über viele Schnitte kein Rundungsfehler auf.
-    let dauern = plan.abschnitte.iter().map(|a| dauer(a, quellen));
+    let dauern = plan.ton.iter().map(|a| dauer(a, quellen));
     let gesamt: f64 = dauern.clone().sum();
     let mut zeit = 0.0;
     let mut proben = 0i64;
-    for (abschnitt, dauer) in plan.abschnitte.iter().zip(dauern) {
+    for (teil, dauer) in plan.ton.iter().zip(dauern) {
         zeit += dauer;
         let bis = (zeit * RATE as f64).round() as i64;
         let laenge = (bis - proben) as usize * kanaele as usize * BYTES_JE_WERT;
         proben = bis;
-        let geschrieben = abschnitt_schreiben(lauf, abschnitt, kanaele, laenge, &mut eingabe);
+        let geschrieben = teil_schreiben(lauf, teil, kanaele, laenge, &mut eingabe);
         // Ist der Kodierer gestorben, zählt seine Meldung und nicht die gebrochene Leitung.
         if let Err(Fehler::Datei { .. }) = geschrieben {
             drop(eingabe);
@@ -60,35 +61,40 @@ pub(crate) fn rechnen(
     Ok(true)
 }
 
-fn dauer(abschnitt: &Abschnitt, quellen: &Quellen) -> f64 {
-    let basis = quellen[&abschnitt.quelle].verzeichnis.zeitbasis;
-    (abschnitt.bis - abschnitt.von) as f64 * basis.zaehler as f64 / basis.nenner as f64
+fn dauer(teil: &Tonteil, quellen: &Quellen) -> f64 {
+    let basis = quellen[&teil.quelle].verzeichnis.zeitbasis;
+    (teil.bis - teil.von) as f64 * basis.zaehler as f64 / basis.nenner as f64
+}
+
+/// Lauter als das Original kann übersteuern; der Begrenzer fängt nur die Spitzen ab und verschiebt nichts.
+fn lautstaerke(prozent: u16) -> String {
+    let faktor = prozent as f64 / LAUT_WIE_ORIGINAL as f64;
+    match prozent {
+        LAUT_WIE_ORIGINAL => String::new(),
+        p if p < LAUT_WIE_ORIGINAL => format!(",volume={faktor}"),
+        _ => format!(",volume={faktor},alimiter=limit=0.97:level=0:latency=1"),
+    }
 }
 
 /// Schreibt genau `laenge` Bytes Ton: was die Quelle hergibt, danach Stille.
-fn abschnitt_schreiben(
-    lauf: &Lauf,
-    abschnitt: &Abschnitt,
-    kanaele: u32,
-    laenge: usize,
-    ziel: &mut impl Write,
-) -> Ergebnis<()> {
+fn teil_schreiben(lauf: &Lauf, teil: &Tonteil, kanaele: u32, laenge: usize, ziel: &mut impl Write) -> Ergebnis<()> {
     let Lauf { werkzeuge, quellen, steuerung, .. } = *lauf;
-    let quelle = &quellen[&abschnitt.quelle];
+    let quelle = &quellen[&teil.quelle];
     let mut offen = laenge;
     let mut puffer = vec![0u8; 1 << 16];
     let schreibfehler = Fehler::datei;
     if let Some(ton) = &quelle.ton {
-        let beginn = quelle.verzeichnis.zeitbasis.zeit(abschnitt.von).sekunden();
-        let ende = beginn + dauer(abschnitt, quellen);
+        let beginn = quelle.verzeichnis.zeitbasis.zeit(teil.von).sekunden();
+        let ende = beginn + dauer(teil, quellen);
         let mut befehl = werkzeuge.ffmpeg();
         if beginn - ANLAUF > quelle.nullpunkt.sekunden() {
             befehl.args(["-seek_timestamp", "1", "-noaccurate_seek", "-ss", &format!("{:.6}", beginn - ANLAUF)]);
         }
         // Fängt der Ton später an als der Abschnitt, füllt aresample vorn mit Stille auf.
-        let filter = format!(
+        let mut filter = format!(
             "atrim=start={beginn:.6}:end={ende:.6},asetpts=PTS-{beginn:.6}/TB,aresample={RATE}:async=1:first_pts=0"
         );
+        filter += &lautstaerke(teil.lautstaerke);
         befehl
             .arg("-copyts")
             .arg("-i")
