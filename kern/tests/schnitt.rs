@@ -10,7 +10,7 @@ use cuttoffl_kern::rendern::{quellen_lesen, rendern};
 use cuttoffl_kern::schnittliste::{Behaelter, Projekt, Qualitaet, Videoformat};
 use cuttoffl_kern::steuerung::Steuerung;
 use cuttoffl_kern::zeit::Zeit;
-use hilfe::{Pruefvideo, KNACK_ALLE};
+use hilfe::{werkzeuge, Pruefvideo, KNACK_ALLE};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -81,7 +81,7 @@ impl Versuch {
     }
 
     fn rendern(&self, ziel: &Path) -> Plan {
-        let (werkzeuge, steuerung) = (Werkzeuge::installierte(), Steuerung::default());
+        let (werkzeuge, steuerung) = (werkzeuge(), Steuerung::default());
         let quellen = quellen_lesen(&werkzeuge, &self.projekt, &steuerung).unwrap();
         let plan = planen(&self.projekt, &quellen).unwrap();
         rendern(&werkzeuge, &self.projekt, &quellen, ziel, &steuerung).unwrap();
@@ -120,16 +120,17 @@ impl Versuch {
     }
 }
 
-/// Die Datei nennt die genaue Länge. FFmpeg liest darüber hinaus den letzten AAC-Block zu Ende, höchstens 1024 Werte.
+/// Die Datei nennt die genaue Länge, und der Mac spielt genau sie. FFmpeg liest darüber hinaus die angefangenen AAC-Blöcke
+/// zu Ende. Der Kodierer des Mac braucht nach dem letzten Ton bis zu zwei.
 fn laenge_pruefen(ziel: &Path, gelesen: f64, soll: f64) {
     let genannt: f64 = hilfe::eintrag(ziel, "a:0", "stream=duration").parse().unwrap();
     assert!((genannt - soll).abs() < 0.001, "Ton dauert {genannt} statt {soll}");
     let ueberhang = gelesen - soll;
-    assert!((-0.001..1024.0 / hilfe::RATE as f64).contains(&ueberhang), "Ton ist {gelesen} statt {soll} lang");
+    assert!((-0.001..2048.0 / hilfe::RATE as f64).contains(&ueberhang), "Ton ist {gelesen} statt {soll} lang");
 }
 
 fn lesen(pfad: &Path) -> Quelldatei {
-    Quelldatei::lesen(&Werkzeuge::installierte(), pfad, &Steuerung::default()).unwrap()
+    Quelldatei::lesen(&werkzeuge(), pfad, &Steuerung::default()).unwrap()
 }
 
 /// Schnitte in der Bildgruppe, genau auf Schlüsselbildern, sehr kurz und bis zum letzten Bild.
@@ -174,12 +175,13 @@ fn scheitert_ein_weg_hilft_der_naechste() {
     let quelle = hilfe::erzeugen(&ordner, &video("quelle.mp4", H264));
     let versuch = gemischt(&quelle);
     let stolpernd = ordner.join("ffmpeg");
+    let echtes = werkzeuge().ffmpeg.display().to_string();
     for (name, woran) in [("einheit", "*' -hwaccel '*"), ("kopieren", "*' -c copy '*")] {
         let skript =
-            format!("#!/bin/sh\ncase \" $* \" in {woran}) echo gewollt >&2; exit 1;; esac\nexec ffmpeg \"$@\"\n");
+            format!("#!/bin/sh\ncase \" $* \" in {woran}) echo gewollt >&2; exit 1;; esac\nexec '{echtes}' \"$@\"\n");
         std::fs::write(&stolpernd, skript).unwrap();
         std::fs::set_permissions(&stolpernd, PermissionsExt::from_mode(0o755)).unwrap();
-        let werkzeuge = Werkzeuge { ffmpeg: stolpernd.clone(), ..Werkzeuge::installierte() };
+        let werkzeuge = Werkzeuge { ffmpeg: stolpernd.clone(), ..werkzeuge() };
         let ziel = ordner.join(format!("{name}.mp4"));
         let quellen = quellen_lesen(&werkzeuge, &versuch.projekt, &Steuerung::default()).unwrap();
         rendern(&werkzeuge, &versuch.projekt, &quellen, &ziel, &Steuerung::default()).unwrap();
@@ -325,7 +327,7 @@ fn abbruch_beendet_ffmpeg_und_raeumt_auf() {
     let ziel = ordner.join("fertig.mp4");
     let fuer_auftrag = ziel.clone();
     let auftrag = schlange.einreihen("Abbruch", move |steuerung| {
-        let werkzeuge = Werkzeuge::installierte();
+        let werkzeuge = werkzeuge();
         let quellen = quellen_lesen(&werkzeuge, &projekt, steuerung)?;
         rendern(&werkzeuge, &projekt, &quellen, &fuer_auftrag, steuerung)
     });
@@ -354,7 +356,7 @@ fn vorhandene_dateien_und_quellen_bleiben_unberuehrt() {
     let quelle = hilfe::erzeugen(&ordner, &Pruefvideo { bilder: 50, ..video("quelle.mp4", H264) });
     let vorher = std::fs::read(&quelle).unwrap();
     let versuch = Versuch::neu().clip(&quelle, 0..25);
-    let (werkzeuge, steuerung) = (Werkzeuge::installierte(), Steuerung::default());
+    let (werkzeuge, steuerung) = (werkzeuge(), Steuerung::default());
     let quellen = quellen_lesen(&werkzeuge, &versuch.projekt, &steuerung).unwrap();
     let ergebnis = rendern(&werkzeuge, &versuch.projekt, &quellen, &quelle, &steuerung);
     assert!(matches!(ergebnis, Err(Fehler::ZielVorhanden(_))));
@@ -366,7 +368,7 @@ fn unlesbare_dateien_sagen_warum() {
     let ordner = hilfe::ordner("unlesbar");
     let text = ordner.join("brief: neu.mp4");
     std::fs::write(&text, "kein Video").unwrap();
-    let lesen = |pfad: &Path| Quelldatei::lesen(&Werkzeuge::installierte(), pfad, &Steuerung::default()).unwrap_err();
+    let lesen = |pfad: &Path| Quelldatei::lesen(&werkzeuge(), pfad, &Steuerung::default()).unwrap_err();
     assert!(matches!(lesen(&text), Fehler::NichtLesbar { .. }));
     assert!(matches!(lesen(&ordner.join("fehlt.mp4")), Fehler::DateiFehlt(_)));
     let ohne = Werkzeuge { ffmpeg: "gibt-es-nicht".into(), ffprobe: "gibt-es-nicht".into() };

@@ -17,9 +17,15 @@ if [ "$signatur" != "-" ] && ! security find-identity -v -p codesigning | grep -
   exit 1
 fi
 [ -x "$wurzel/app/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" ] || bash "$wurzel/tools/ffmpeg_bauen.sh"
+# Meldungen des Programms sollen nicht verraten, in welchem Ordner es gebaut wurde
+export RUSTFLAGS="--remap-path-prefix=$wurzel=cuttoffl --remap-path-prefix=$HOME=heim -Clink-arg=-Wl,-S"
 (cd "$wurzel/app/src-tauri" && APPLE_SIGNING_IDENTITY="$signatur" ../../oberflaeche/node_modules/.bin/tauri build \
   --bundles app --config tauri.verpacken.json)
 codesign --verify --deep --strict "$gebaut"
+if grep -rqF "$HOME" "$gebaut"; then
+  echo "Im Paket steht noch der Ordner, in dem es gebaut wurde." >&2
+  exit 1
+fi
 version="$(plutil -extract CFBundleShortVersionString raw "$gebaut/Contents/Info.plist")"
 echo "Gebaut: $gebaut (v$version)"
 [ "${1:-}" = "--nur-bauen" ] && exit 0

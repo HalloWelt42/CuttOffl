@@ -6,6 +6,7 @@
 // Jede Testdatei übersetzt diese Hilfe für sich und braucht nur einen Teil davon.
 #![allow(dead_code)]
 
+use cuttoffl_kern::programm::Werkzeuge;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,6 +15,15 @@ pub const BREITE: usize = 320;
 pub const HOEHE: usize = 192;
 pub const RATE: usize = 48_000;
 pub const KNACK_ALLE: usize = 10;
+
+/// Womit der Kern arbeitet: das installierte FFmpeg, oder das aus dem Ordner in `CUTTOFFL_WERKZEUGE`. So laufen dieselben
+/// Prüfungen auch mit dem, das der App beiliegt. Prüfvideos macht immer das installierte.
+pub fn werkzeuge() -> Werkzeuge {
+    match std::env::var_os("CUTTOFFL_WERKZEUGE").map(PathBuf::from) {
+        Some(ordner) => Werkzeuge { ffmpeg: ordner.join("ffmpeg"), ffprobe: ordner.join("ffprobe") },
+        None => Werkzeuge::installierte(),
+    }
+}
 
 pub struct Pruefvideo {
     pub name: &'static str,

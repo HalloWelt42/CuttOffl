@@ -11,9 +11,9 @@ ziel="$wurzel/app/src-tauri/binaries"
 export MACOSX_DEPLOYMENT_TARGET=13.3
 
 FFMPEG=ffmpeg-9.1
-FFMPEG_SUMME=OFFEN
+FFMPEG_SUMME=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 DAV1D=dav1d-1.5.5
-DAV1D_SUMME=OFFEN
+DAV1D_SUMME=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 
 mkdir -p "$bau/quellen" "$ziel"
 
@@ -41,15 +41,14 @@ ninja -C "$arbeit/dav1d-bau" install >>"$bau/dav1d.txt"
 
 # Nur das eigene dav1d ist sichtbar: Aus Homebrew darf nichts hineingeraten, das auf anderen Macs fehlt
 cd "$arbeit/$FFMPEG"
-PKG_CONFIG_LIBDIR="$fertig/lib/pkgconfig" ./configure --prefix="$fertig" --arch=arm64 --cc=clang \
+PKG_CONFIG_LIBDIR="$fertig/lib/pkgconfig" ./configure --arch=arm64 --cc=clang \
   --disable-autodetect --disable-network --disable-doc --disable-ffplay --disable-debug --disable-shared \
   --enable-static --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-libdav1d \
   --extra-ldflags="-Wl,-dead_strip" >"$bau/ffmpeg.txt"
 make -j"$(sysctl -n hw.ncpu)" >>"$bau/ffmpeg.txt" 2>&1
-make install >>"$bau/ffmpeg.txt" 2>&1
 
 for name in ffmpeg ffprobe; do
-  programm="$fertig/bin/$name"
+  programm="$arbeit/$FFMPEG/$name"
   if otool -L "$programm" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/)'; then
     echo "$name braucht eine Bibliothek, die auf anderen Macs fehlt." >&2
     exit 1
@@ -58,7 +57,12 @@ for name in ffmpeg ffprobe; do
     echo "$name enthält GPL-Teile." >&2
     exit 1
   fi
+  if grep -qF "$HOME" "$programm"; then
+    echo "$name verrät den Ordner, in dem es gebaut wurde." >&2
+    exit 1
+  fi
   cp "$programm" "$ziel/$name-aarch64-apple-darwin"
 done
+cd "$wurzel"
 rm -rf "$arbeit"
 ls -lh "$ziel"

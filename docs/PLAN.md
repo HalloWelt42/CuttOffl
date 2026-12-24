@@ -70,6 +70,7 @@ lesen kann, bekommt eine Vorschaukopie im Zwischenspeicher. Exportiert wird imme
 ## Prüfen
 
     cargo test --workspace
+    CUTTOFFL_WERKZEUGE=<Ordner mit ffmpeg und ffprobe> cargo test -p cuttoffl-kern      dasselbe mit dem beigelegten FFmpeg
     npm --prefix oberflaeche run pruefen && npm --prefix oberflaeche test
 
     npm --prefix oberflaeche run build

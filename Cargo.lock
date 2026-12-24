@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "cuttoffl-app"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "block2",
  "cuttoffl-kern",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "cuttoffl-kern"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "serde",
  "serde_json",

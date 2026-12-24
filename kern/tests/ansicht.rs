@@ -3,19 +3,18 @@
 mod hilfe;
 
 use cuttoffl_kern::ansicht::{einzelbild, pegel, spielt_der_mac, vorschaukopie, PEGEL_JE_SEKUNDE};
-use cuttoffl_kern::programm::Werkzeuge;
 use cuttoffl_kern::quelle::Quelldatei;
 use cuttoffl_kern::schnittliste::Projekt;
 use cuttoffl_kern::steuerung::Steuerung;
 use cuttoffl_kern::zeit::Zeit;
-use hilfe::{bildnummern, erzeugen, knacke, ordner, Pruefvideo, HOEHE};
+use hilfe::{bildnummern, erzeugen, knacke, ordner, werkzeuge, Pruefvideo, HOEHE};
 use std::path::Path;
 
 const H264: &[&str] = &["-c:v", "libx264", "-g", "40", "-bf", "2", "-pix_fmt", "yuv420p"];
 const VP9: &[&str] = &["-c:v", "libvpx-vp9", "-g", "40", "-b:v", "2M", "-cpu-used", "8", "-c:a", "libopus"];
 
 fn lesen(pfad: &Path) -> Quelldatei {
-    Quelldatei::lesen(&Werkzeuge::installierte(), pfad, &Steuerung::default()).unwrap()
+    Quelldatei::lesen(&werkzeuge(), pfad, &Steuerung::default()).unwrap()
 }
 
 fn video(name: &'static str, video: &'static [&'static str]) -> Pruefvideo {
@@ -36,8 +35,7 @@ fn vorschaubild_zeigt_das_bild_zur_zeit() {
         (3_960_000, 99),
         (99_000_000, 99),
     ] {
-        let bild =
-            einzelbild(&Werkzeuge::installierte(), &quelle, Zeit(zeit), HOEHE as u32, &Steuerung::default()).unwrap();
+        let bild = einzelbild(&werkzeuge(), &quelle, Zeit(zeit), HOEHE as u32, &Steuerung::default()).unwrap();
         let datei = ordner.join(format!("{zeit}.jpg"));
         std::fs::write(&datei, bild).unwrap();
         assert_eq!(bildnummern(&datei), [nummer], "bei {zeit}");
@@ -58,7 +56,7 @@ fn schnell_lesbar_bleibt_im_spielraum() {
 fn pegel_knackt_an_der_richtigen_stelle() {
     let ordner = ordner("ansicht-pegel");
     let quelle = lesen(&erzeugen(&ordner, &video("a.mp4", H264)));
-    let werte = pegel(&Werkzeuge::installierte(), &quelle, &Steuerung::default()).unwrap();
+    let werte = pegel(&werkzeuge(), &quelle, &Steuerung::default()).unwrap();
     assert!(werte.len().abs_diff(4 * PEGEL_JE_SEKUNDE) <= 2, "{}", werte.len());
     // Alle zehn Bilder ein Knacken, also alle 0,4 s
     let laut: Vec<usize> = (0..werte.len()).filter(|i| werte[*i] > 80).collect();
@@ -71,7 +69,7 @@ fn kopie_pruefen(name: &str, art: Pruefvideo) {
     let quelle = lesen(&erzeugen(&ordner, &art));
     assert!(!spielt_der_mac(&quelle));
     let ziel = ordner.join("kopie.mov");
-    vorschaukopie(&Werkzeuge::installierte(), &quelle, &ziel, &Steuerung::default()).unwrap();
+    vorschaukopie(&werkzeuge(), &quelle, &ziel, &Steuerung::default()).unwrap();
     let kopie = lesen(&ziel);
     assert!(spielt_der_mac(&kopie));
     assert_eq!(bildnummern(&ziel), (0..100).collect::<Vec<_>>());
@@ -117,7 +115,7 @@ fn lautstaerke_je_clip_verschiebt_nichts() {
     let laut = projekt.anhaengen(q, Zeit(2_400_000), Zeit(4_000_000)).unwrap();
     projekt.lautstaerke(stumm, 0).unwrap();
     projekt.lautstaerke(laut, 200).unwrap();
-    let w = Werkzeuge::installierte();
+    let w = werkzeuge();
     let quellen = cuttoffl_kern::rendern::quellen_lesen(&w, &projekt, &Steuerung::default()).unwrap();
     let ziel = ordner.join("film.mp4");
     cuttoffl_kern::rendern::rendern(&w, &projekt, &quellen, &ziel, &Steuerung::default()).unwrap();
